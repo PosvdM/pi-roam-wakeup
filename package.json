@@ -1,0 +1,46 @@
+{
+	"name": "pi-roam-wakeup",
+	"version": "0.1.0",
+	"description": "Pi Roam 插件：定时唤醒原会话，接收自动驾驶的额度预警和看门狗故障提醒",
+	"keywords": [
+		"pi-roam",
+		"pi",
+		"wakeup",
+		"reminder",
+		"定时唤醒"
+	],
+	"license": "MIT",
+	"homepage": "https://github.com/PosvdM/pi-roam-wakeup#readme",
+	"bugs": {
+		"url": "https://github.com/PosvdM/pi-roam-wakeup/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/PosvdM/pi-roam-wakeup.git"
+	},
+	"type": "module",
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"files": [
+		"/*.ts",
+		"/plugin.json",
+		"/tsconfig.json"
+	],
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.10.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.3.5",
+		"@earendil-works/pi-roam": "1.11.0",
+		"@types/node": "22.19.19",
+		"typescript": "7.1.1-rc"
+	},
+	"scripts": {
+		"check": "tsc -p . && biome check --error-on-warnings . && node --import ./test/links.mjs node_modules/@earendil-works/pi-roam/dist/pi-roam.js plugin check .",
+		"test": "node --import ./test/links.mjs --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"test/*.test.ts\""
+	}
+}
