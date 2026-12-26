@@ -39,7 +39,7 @@ try {
   dest="$HOME/.config/pi/plugins/pi-roam-wakeup"
   archive=$(mktemp)
   trap 'rm -f "$archive"' EXIT
-  curl -fsSL https://registry.npmjs.org/pi-roam-wakeup/-/pi-roam-wakeup-0.1.0.tgz -o "$archive"
+  curl -fsSL https://registry.npmjs.org/pi-roam-wakeup/-/pi-roam-wakeup-0.1.1.tgz -o "$archive"
   mkdir -p "$HOME/.config/pi/plugins"
   mkdir "$dest"
   tar -xzf "$archive" -C "$dest" --strip-components=1
@@ -79,4 +79,4 @@ npm test
 
 ## 许可证
 
-[MIT](https://github.com/PosvdM/pi-roam-wakeup/blob/main/LICENSE)
+[GNU AGPL-3.0-or-later](https://github.com/PosvdM/pi-roam-wakeup/blob/main/LICENSE)

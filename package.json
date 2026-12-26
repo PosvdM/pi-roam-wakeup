@@ -1,6 +1,6 @@
 {
 	"name": "pi-roam-wakeup",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Pi Roam 插件：定时唤醒原会话，接收自动驾驶的额度预警和看门狗故障提醒",
 	"keywords": [
 		"pi-roam",
@@ -9,7 +9,7 @@
 		"reminder",
 		"定时唤醒"
 	],
-	"license": "MIT",
+	"license": "AGPL-3.0-or-later",
 	"homepage": "https://github.com/PosvdM/pi-roam-wakeup#readme",
 	"bugs": {
 		"url": "https://github.com/PosvdM/pi-roam-wakeup/issues"
