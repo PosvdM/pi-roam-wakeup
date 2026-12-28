@@ -327,8 +327,10 @@ it("没有新建权限的人能打开页面，看到原因", { skip: BROWSER_SKI
 );
 
 it("手机上在已有对话里选时间就定好，撤回后内容回到输入框，额度重置后能接着发", { skip: BROWSER_SKIP }, (test) => {
-	const limited = failure("You have hit your ChatGPT usage limit (plus plan). Try again in ~154 min.");
-	return roam(test, PHONE, [limited, "好"], async ({ page, browser, server, pi, provider, entries, ...on }) => {
+	const limited = (minutes: number) =>
+		failure(`You have hit your ChatGPT usage limit (plus plan). Try again in ~${minutes} min.`);
+	const script = [limited(154), limited(600)];
+	return roam(test, PHONE, script, async ({ page, browser, server, pi, provider, entries, ...on }) => {
 		const input = { model: { provider, model: "faux-1" as ModelId, thinking: "off" } } as const;
 		const by = { kind: "person", person: page.as.person } as const;
 		const { workspace } = await server.host.root(
@@ -337,10 +339,12 @@ it("手机上在已有对话里选时间就定好，撤回后内容回到输入�
 			context,
 		);
 		const session = sessionOf(workspace);
-		await server.host.root(async (ctx) => {
-			const message = { author: page.as, text: "审查今天的提交", requestId: "first" };
-			await (await ctx.get(SessionControl, { session })).send(message, ctx);
-		}, context);
+		const send = (text: string) =>
+			server.host.root(async (ctx) => {
+				const message = { author: page.as, text, requestId: text };
+				await (await ctx.get(SessionControl, { session })).send(message, ctx);
+			}, context);
+		await send("审查今天的提交");
 		await page.open(`/w/${pi}/${session}?app=pi.coding.app`);
 		await browser.wait("document.body.textContent.includes('Try again in')");
 		const failed = Date.now();
@@ -392,5 +396,23 @@ it("手机上在已有对话里选时间就定好，撤回后内容回到输入�
 		await on.press("添加或删除常用时间");
 		await on.fits();
 		await on.shot("phone-new");
+
+		// 选好的额度重置时间过了，动别的设置也不变，一直提示重新选。读到新的重置时间就换成新的，等人来选。
+		const last = (selector: string) => `[...document.querySelectorAll("[data-wakeup-new] ${selector}")].at(-1)`;
+		const reset = last("[aria-pressed]:has(small)");
+		await browser.evaluate(`${reset}.click()`);
+		await on.visible("[data-wakeup-at]");
+		await browser.evaluate("(() => { const now = Date.now; Date.now = () => now() + 3 * 3_600_000; })()");
+		await on.says("[data-wakeup-bad]", "这个时间已经过了");
+		await browser.evaluate(`${last("[role=switch]")}.click()`);
+		await browser.wait(`${last("[role=switch]")}.ariaChecked === "false"`);
+		assert.match(await browser.evaluate(`${reset}.textContent`), /^额度重置后/);
+		assert.equal(await browser.evaluate(`${reset}.ariaPressed`), "true");
+		await send("再试一次");
+		await browser.wait(`${reset}.ariaPressed === "false"`);
+		await on.says("[data-wakeup-bad]", "这个时间已经过了");
+		await browser.evaluate(`${reset}.click()`);
+		await on.visible("[data-wakeup-at]");
+		assert.equal(await browser.evaluate(`${reset}.ariaPressed`), "true");
 	});
 });

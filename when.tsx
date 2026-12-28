@@ -75,8 +75,8 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 	const at = dueAt(picked, custom, now);
 	const bad = timeError(at, now);
 	const coming = reset !== undefined && reset > now ? reset : undefined;
-	const chosen = picked !== "custom" && picked.kind === "reset";
-	// 选中以后过了时间也留着，让人看到为什么不能安排。
+	// 选中以后过了时间也留着，让人看到为什么不能安排。又读到新的重置时间，就换成新的，等人来选。
+	const chosen = picked !== "custom" && picked.kind === "reset" && (picked.at > now || coming === undefined);
 	const shown = chosen ? picked.at : coming;
 	const choose = (next: Picked) => {
 		setAdding(false);
@@ -126,11 +126,7 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 				</button>
 				{shown !== undefined && (
 					<span className={styles.option} data-on={chosen || undefined}>
-						<button
-							type="button"
-							aria-pressed={chosen}
-							onClick={() => choose({ kind: "reset", at: coming ?? shown })}
-						>
+						<button type="button" aria-pressed={chosen} onClick={() => choose({ kind: "reset", at: shown })}>
 							额度重置后<small>{resetHint(shown, now)}</small>
 						</button>
 					</span>
