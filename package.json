@@ -1,7 +1,7 @@
 {
 	"name": "pi-roam-wakeup",
-	"version": "0.3.0",
-	"description": "Pi Roam 插件：定时发送消息、启动新任务，主代理可设置提醒唤醒会话",
+	"version": "0.4.0",
+	"description": "Pi Roam 插件：定时发送消息、安排新对话，主代理可设置提醒唤醒会话",
 	"keywords": [
 		"pi-roam",
 		"pi",
@@ -34,7 +34,7 @@
 		"node": ">=26.15.1"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-roam": "^1.10.0"
+		"@earendil-works/pi-roam": "^1.11.0"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.3.5",

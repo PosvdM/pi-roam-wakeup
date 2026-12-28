@@ -12,10 +12,11 @@ import {
 	until,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import { RolePersons, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { RolePersons, ServerRuntime, serveSelections, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { type Entry, type List, Wake } from "./contract.ts";
 import { scheduleMail, serveOutbox } from "./delivery.ts";
+import { Failed, PageKind } from "./page-kind.ts";
 import { wakeup } from "./plugin.ts";
 import { type Acquire, acquirers, powerGuard } from "./power.ts";
 import { capacity, type Job, reason, Store, serveStore } from "./store.ts";
@@ -37,6 +38,8 @@ export default defineFacet((host) => serveWakeup(host, acquirers[process.platfor
 export function serveWakeup(host: FacetHost<PiRoamPrincipal>, acquire: Acquire | undefined) {
 	serveStore(host);
 	serveOutbox(host, !!acquire);
+	thingServer(host, PageKind, { implement: () => ({}) });
+	serveSelections(host, [Failed]);
 	thingServer(host, Wake, {
 		implement: ({ caller, self }) => {
 			const store = self.get(Store, {});

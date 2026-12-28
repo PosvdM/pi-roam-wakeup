@@ -1,113 +1,470 @@
-.popup {
+/* 「定时任务」页面 */
+.page {
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
-	font-size: 14px;
-}
-.row,
-.picks,
-.buttons,
-.tabs,
-.check {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
-}
-.row {
-	justify-content: space-between;
+	min-block-size: 100%;
+	font-variant-numeric: tabular-nums;
 }
 .tabs {
-	padding-block-end: 10px;
-	border-block-end: 1px solid var(--semantic-color-border-primary);
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 1;
+	background: var(--semantic-color-background-canvas);
 }
-.buttons {
-	justify-content: end;
+.count {
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
 }
-.editor {
-	border: 0;
-	padding: 0;
+.tabs .count {
+	margin-inline-start: 9px;
+}
+.count i {
+	display: inline-block;
+	inline-size: 7px;
+	block-size: 7px;
+	margin-inline-end: 7px;
+	border-radius: 50%;
+	background: var(--semantic-color-text-on-secondary-fill-warning);
+	vertical-align: 1px;
+}
+.empty {
 	margin: 0;
-	min-inline-size: 0;
+	padding-block: 32px;
+	text-align: center;
+	color: var(--semantic-color-text-secondary);
 }
-.editor,
-.queue,
-.card {
+
+/* 新对话。标题离顶部的距离固定，下面展开什么，输入框都不动。 */
+.start {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: 12px;
+	gap: 16px;
+	padding-block: max(32px, 11vh) 32px;
 }
-.card {
-	gap: 8px;
-	border-radius: 12px;
-	border: 1px solid var(--semantic-color-border-primary);
-	padding: 12px;
+.head {
+	display: grid;
+	gap: 6px;
+	text-align: center;
 }
-.note,
-.link {
+.head > * {
+	margin: 0;
+}
+.head p {
 	color: var(--semantic-color-text-secondary);
-	font-size: 13px;
-	line-height: 1.5;
-	overflow-wrap: anywhere;
 }
-.link {
-	background: transparent;
-	border: 0;
-	padding: 0;
-	text-decoration: underline;
-	text-underline-offset: 3px;
-	text-align: start;
-	cursor: pointer;
-}
-.preview {
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	max-block-size: 8rem;
-	overflow: auto;
-}
-.text,
-.date {
-	border: 1px solid var(--semantic-color-border-primary);
-	border-radius: 10px;
-	font: inherit;
-	line-height: 1.5;
-	color: inherit;
-	background: var(--semantic-color-background-fill-secondary);
-	padding: 8px 10px;
-	box-sizing: border-box;
-	max-inline-size: 100%;
+.editor {
 	min-inline-size: 0;
 }
-.text {
-	resize: vertical;
-	min-block-size: 5rem;
+.editor[data-over] [data-composer-field] {
+	outline: 2px dashed var(--semantic-color-border-information);
+	outline-offset: 2px;
 }
-.picks {
-	gap: 4px;
+.attach {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	/* 排在别的插件的按钮前面，把它们推到右边。 */
+	order: -1;
+	margin-inline-end: auto;
+	min-inline-size: 0;
 }
-.picks > * {
+.upload {
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+	line-height: 1.3;
+}
+/* 放不下就换行，不挤掉模型和目录。 */
+.editor [data-composer-footer] {
+	flex-wrap: wrap;
+	align-items: center;
+	row-gap: 6px;
+}
+.editor [data-sessions-location],
+.toggle {
+	font: var(--semantic-typography-ui-secondary);
+}
+.switches {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 18px;
+	/* 底行比正文宽一点，留给按钮的内边距。 */
+	margin-inline: auto 8px;
+}
+.toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--semantic-color-text-secondary);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+/* 选时间 */
+.pickers {
+	display: grid;
+	gap: 14px;
+}
+.when,
+.line,
+.buttons {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.pickers > .when,
+.pickers > .line {
+	justify-content: center;
+}
+.option,
+.square,
+.input {
+	box-sizing: border-box;
+	min-block-size: 36px;
+	border: 1px solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	color: inherit;
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+}
+.option {
+	display: inline-flex;
+	overflow: hidden;
+}
+.option button,
+.square {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+.option button {
+	padding-inline: 14px;
+}
+.square {
+	display: grid;
+	place-items: center;
+	inline-size: 38px;
+	border: 1px solid var(--semantic-color-border-primary);
+	color: var(--semantic-color-text-secondary);
+}
+.option button:hover,
+.square:hover,
+.item:hover:not(:disabled) {
+	background: var(--semantic-color-background-fill-ghost-hover);
+}
+.option button:focus-visible,
+.square:focus-visible,
+.item:focus-visible,
+.act:focus-visible,
+.acts > :focus-visible {
+	outline: 2px solid var(--semantic-color-focus-ring);
+	outline-offset: -2px;
+}
+.option small,
+.item small {
+	margin-inline-start: 8px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+}
+.option[data-on] {
+	border-color: var(--semantic-color-border-information);
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-on-secondary-fill-information);
+}
+.option[data-on] small {
+	color: inherit;
+	opacity: 0.8;
+}
+.option .remove {
+	display: grid;
+	place-items: center;
+	padding-inline: 9px;
+	border-inline-start: 1px solid var(--semantic-color-border-primary);
+	color: var(--semantic-color-text-secondary);
+}
+.square[aria-expanded="true"] {
+	border-color: var(--semantic-color-border-information);
+	color: var(--semantic-color-text-information);
+}
+.input {
+	padding: 4px 10px;
+	background: var(--semantic-color-background-surface);
+}
+.status {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	align-items: center;
+	gap: 4px 14px;
+	min-block-size: 24px;
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+}
+.status svg {
+	margin-inline-end: -8px;
+	color: var(--semantic-color-icon-information);
+}
+.bad,
+.head p[data-bad],
+.status[data-bad],
+.upload[data-bad],
+.meta b {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font-weight: inherit;
+}
+.act {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--semantic-color-text-link);
+	font: inherit;
+	text-decoration: none;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.act:hover {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+/* 已有对话的时钟菜单，和输入框下面没发出的消息 */
+.clock {
+	display: contents;
+}
+.menu {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	inline-size: min(356px, calc(100vw - 24px));
+	padding: 6px;
+	font-variant-numeric: tabular-nums;
+}
+.menu hr {
+	inline-size: 100%;
+	margin: 6px 0;
+	border: 0;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+.menu .line {
+	flex-wrap: nowrap;
+	padding: 4px 10px 8px;
+}
+.menu .input {
+	flex: 1 1 0;
+	min-inline-size: 0;
+}
+.menu .input[type="date"] {
+	flex-grow: 1.5;
+}
+.hint {
+	margin: 0;
+	padding: 6px 10px 4px;
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+}
+.item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-block-size: 36px;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	text-decoration: none;
+	cursor: pointer;
+}
+.item:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.item svg,
+.pending svg {
+	flex: none;
+	inline-size: 18px;
+	block-size: 18px;
+}
+.item svg {
+	color: var(--semantic-color-icon-secondary);
+}
+.item small {
+	margin-inline-start: auto;
+}
+.waiting {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	justify-items: start;
+	gap: 6px;
+	inline-size: 100%;
+	/* 靠近上面的模型那一行。 */
+	margin-block-start: -8px;
+	font-variant-numeric: tabular-nums;
+}
+.pending {
+	display: flex;
+	align-items: center;
+	gap: 10px;
 	max-inline-size: 100%;
+	color: var(--semantic-color-text-secondary);
+}
+.pending > * {
+	flex: none;
+}
+.pending > .name {
+	flex: 0 1 auto;
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 管理 */
+.manage {
+	display: grid;
+	gap: 32px;
+	padding-block: 28px 32px;
+}
+.group h2 {
+	margin: 0 0 6px;
+	color: var(--semantic-color-text-secondary);
+	font: inherit;
+}
+.group ul {
+	margin: 0;
+	padding: 0;
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+	list-style: none;
+}
+.row {
+	display: grid;
+	grid-template-columns: 116px minmax(0, 1fr) auto;
+	align-items: baseline;
+	gap: 4px 20px;
+	padding-block: 14px;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+.row > * {
+	grid-column: 2 / -1;
+}
+.row > time {
+	grid-column: 1;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.row time small {
+	color: var(--semantic-color-text-secondary);
+	font-size: inherit;
+	font-weight: 400;
+}
+.row p {
+	margin: 0;
 	overflow-wrap: anywhere;
 }
-.check input {
-	appearance: auto;
-	inline-size: 16px;
-	block-size: 16px;
+.row > .what {
+	display: -webkit-box;
+	grid-column: 2;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
 }
-.check {
+.row > .acts {
+	display: flex;
+	grid-column: 3;
+	gap: 16px;
+}
+.acts > :not(.act) {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	font: inherit;
+	text-decoration: none;
+	white-space: nowrap;
+}
+.acts > :is(button, a) {
 	cursor: pointer;
-	min-block-size: 24px;
 }
-@media (max-width: 480px) {
-	.text,
-	.date {
+.acts > :is(button, a):not(.act):hover {
+	color: var(--semantic-color-text-primary);
+}
+.meta {
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+}
+.meta a {
+	color: inherit;
+	text-underline-offset: 3px;
+}
+.row[data-gone] :is(time, .what) {
+	color: var(--semantic-color-text-secondary);
+	font-weight: 400;
+	text-decoration: line-through;
+}
+.row[data-gone] .meta {
+	opacity: 0.6;
+}
+.row[data-fresh] {
+	animation: mark 1.8s ease-out;
+}
+@keyframes mark {
+	from {
+		background: var(--semantic-color-background-fill-secondary-information);
+	}
+}
+.edit {
+	/* 页面里的输入框会伸出一点和正文对齐，这里要留在格子里。 */
+	--transcript-composer-hang: 0;
+
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+}
+.edit [data-composer-send] {
+	/* 用下面的「保存」。 */
+	display: none;
+}
+.start:has([data-wakeup-bad]) [data-composer-send],
+.editor[data-uploading] [data-composer-send] {
+	opacity: 0.4;
+	pointer-events: none;
+}
+
+@media (width < 48rem) {
+	.start {
+		padding-block-start: 28px;
+	}
+	.switches {
+		flex: 1 0 100%;
+		margin-inline: 8px;
+	}
+	.which {
+		display: none;
+	}
+	.input {
+		/* 小于 16px，iOS 会放大整个页面。 */
 		font-size: 16px;
 	}
-	.date {
-		width: 100%;
+	.row {
+		grid-template-columns: minmax(0, 1fr);
 	}
-	.picks button {
-		font-size: 13px;
-		padding-inline: 8px;
+	.row > :is(*, time, .what, .acts) {
+		grid-column: 1;
+	}
+	.row > .acts {
+		order: 1;
+		gap: 20px;
+		padding-block-start: 6px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.row[data-fresh] {
+		animation: none;
 	}
 }
