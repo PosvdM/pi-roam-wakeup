@@ -4,11 +4,13 @@ import {
 	and,
 	bool,
 	eq,
+	evolveTable,
 	type FacetHost,
 	int,
 	invalid,
 	method,
 	obj,
+	opt,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -21,9 +23,11 @@ import { wakeup } from "./plugin.ts";
 
 const key = { session: SessionId, id: str() };
 const fields = { ...key, label: str(), kind: str(), at: int(), reason: str() };
-const Job = obj(fields);
+const RowsV1 = wakeup.table("jobs", { version: 1, columns: fields, key: ["session", "id"] });
+// 不知道旧提醒原定要等多久，升级时保留其不阻止睡眠的行为。
+const Rows = evolveTable(RowsV1, (t) => t.add("awake", bool({ default: false })));
+const Job = obj({ ...fields, awake: bool() });
 export type Job = Static<typeof Job>;
-const Rows = wakeup.table("jobs", { version: 1, columns: fields, key: ["session", "id"] });
 // 0.2.0 及更早版本还在这张表中保存 quota 和 report 登记。这些行原样保留，所有读写都只处理 timer。
 const timer = "timer";
 const timers = () => query(Rows).where((row) => eq(row.kind, timer));
@@ -32,15 +36,15 @@ export const reason = "定时提醒";
 export const capacity = 256;
 const perSession = 24;
 export const Store = wakeup.local("store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		rows: queries(Job, { all: obj({}) }),
-		add: method(obj({ session: SessionId, label: str(), at: str() }), Entry),
-		update: method(obj({ ...key, at: str() }), Entry),
+		add: method(obj({ session: SessionId, label: str(), at: str(), awake: opt(bool()) }), Entry),
+		update: method(obj({ ...key, at: str(), awake: opt(bool()) }), Entry),
 		remove: method(obj(key), Result),
 		list: method(obj({ session: SessionId }), List),
-		claim: method(obj({ ...key, at: int() }), bool()),
+		claim: method(obj({ ...key, at: int(), awake: bool() }), bool()),
 	},
 });
 
@@ -59,12 +63,18 @@ export function due(iso: string, now = Date.now()) {
 		throw invalid("args", "请传入未来 30 天内带时区的 ISO 8601 时间");
 	return ms;
 }
+/** 只在创建或改期时决定，长预约不会在临近到期或重启时自动开启。 */
+export function schedule(iso: string, awake?: boolean, now = Date.now()) {
+	const at = due(iso, now);
+	return { at, awake: awake ?? at - now <= 6 * 60 * 60_000 };
+}
 function entry(row: Job): Static<typeof Entry> {
 	return {
 		id: row.id,
 		label: row.label,
 		kind: timer,
 		at: new Date(row.at).toISOString(),
+		awake: row.awake,
 		status: row.reason ? "sending" : "pending",
 	};
 }
@@ -76,11 +86,18 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>) {
 		return {
 			rows: self.queries(
 				rows,
-				{ map: (row) => ({ ...row }), reads: ["session", "id", "label", "kind", "at", "reason"] },
+				{ map: (row) => ({ ...row }), reads: ["session", "id", "label", "kind", "at", "reason", "awake"] },
 				{ all: (_: Record<string, never>) => timers() },
 			),
-			add: ({ session, label, at }, ctx) => {
-				const row = { session, kind: timer, label: label.trim(), at: due(at), id: randomUUID(), reason: "" };
+			add: ({ session, label, at, awake }, ctx) => {
+				const row = {
+					session,
+					kind: timer,
+					label: label.trim(),
+					...schedule(at, awake),
+					id: randomUUID(),
+					reason: "",
+				};
 				if (!row.label || /[\r\n]/.test(row.label)) throw invalid("args", "用途必须是一行非空文字");
 				return self.tx(async (tx) => {
 					const own = (await tx.page(rows, of(session), perSession)).items;
@@ -94,11 +111,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>) {
 			},
 			list: ({ session }, ctx) =>
 				self.tx(async (tx) => ({ entries: (await tx.page(rows, of(session), perSession)).items.map(entry) }), ctx),
-			update: ({ at, ...key }, ctx) =>
+			update: ({ at, awake, ...key }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(rows, key);
 					if (row?.kind !== timer || row.reason) throw invalid("args", "找不到可改期的定时提醒");
-					const updated = { ...row, at: due(at) };
+					const updated = { ...row, ...schedule(at, awake) };
 					tx.put(rows, updated);
 					return entry(updated);
 				}, ctx),
@@ -110,10 +127,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>) {
 					return { status: row.reason ? "inflight" : "cancelled" } as const;
 				}, ctx),
 			// 投递前重新核对快照。投递中的记录跨重启保留，用相同正文和 requestId 重试。
-			claim: ({ at, ...key }, ctx) =>
+			claim: ({ at, awake, ...key }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(rows, key);
-					if (row?.kind !== timer || row.at !== at) return false;
+					if (row?.kind !== timer || row.at !== at || row.awake !== awake) return false;
 					if (!row.reason) tx.update(rows, key, { reason });
 					return true;
 				}, ctx),

@@ -34,8 +34,9 @@ it("只接收能完整还原的草稿，编辑器中一个粘贴块只占一个�
 		assert.equal(readDraft(["前", { ...chip, kind }, "后"]), undefined);
 });
 
-it("多条定时消息共用一个防睡眠请求，失败时不反复创建进程", () => {
+it("防睡眠进程意外退出后等待一分钟再申请", () => {
 	const events: string[] = [];
+	let time = 0;
 	let fail: ((e: Error) => void) | undefined;
 	const power = powerGuard(
 		(lost) => {
@@ -44,12 +45,17 @@ it("多条定时消息共用一个防睡眠请求，失败时不反复创建进�
 			return () => events.push("放行");
 		},
 		() => events.push("失败"),
+		() => time,
 	);
-	for (const need of [false, true, true, false, false, true]) power(need);
+	for (const need of [false, true, true, false, false, true]) power.update(need);
 	fail!(new Error("进程退出"));
-	power(true);
-	power(false);
+	time = 59_999;
+	power.update(true);
 	assert.deepEqual(events, ["申请", "放行", "申请", "失败"]);
+	time++;
+	power.update(true);
+	power.close();
+	assert.deepEqual(events, ["申请", "放行", "申请", "失败", "申请", "放行"]);
 });
 
 it("恢复后按预约决定是否补发。未确认的投递过期后等人决定是否重试", () => {

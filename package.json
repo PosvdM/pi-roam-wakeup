@@ -1,6 +1,6 @@
 {
 	"name": "pi-roam-wakeup",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Pi Roam 插件：定时发送消息、启动新任务，主代理可设置提醒唤醒会话",
 	"keywords": [
 		"pi-roam",
