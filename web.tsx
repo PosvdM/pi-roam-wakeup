@@ -1,17 +1,17 @@
-import { Button, Composer, IconButton, Modal } from "@earendil-works/elanor-react";
+import { Button, Composer, IconButton } from "@earendil-works/elanor-react";
 import { type Context, defineFacet, type SessionId, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type LocationChoice, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
-	CloseIcon,
 	ErrorLine,
 	type Held,
+	SheetFrame,
 	useAction,
 	useHeld,
 	useLinks,
+	useSheet,
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
-import { CommandScopeProvider, useDialog, useOverlayCommandScope } from "@earendil-works/pi-roam/v1/web/kit";
 import { firstOffered, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { LocationPicker, useNearestDefaults, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -33,7 +33,7 @@ const dateLabel = (at: number) => new Date(at).toLocaleString("zh-CN", { hour12:
 const keyOf = ({ id, revision }: Message) => ({ id, revision });
 
 function Clock({ where }: ComposerButtonProps) {
-	const [opened, setOpened] = useState(false);
+	const sheet = useSheet();
 	const box = useHeld(Outbox, {}, ["pending"]);
 	const count =
 		box.kind === "ready"
@@ -48,7 +48,11 @@ function Clock({ where }: ComposerButtonProps) {
 				aria-label={title}
 				title={title}
 				hierarchy="tertiary"
-				onClick={() => setOpened(true)}
+				onClick={(event) => {
+					// 窄屏上按钮可能在“更多”里。点击冒泡会连同面板一起卸载。
+					event.stopPropagation();
+					sheet.open("schedule");
+				}}
 				data-wakeup-clock=""
 			>
 				<svg
@@ -66,69 +70,50 @@ function Clock({ where }: ComposerButtonProps) {
 					{count > 0 && <circle cx="19.5" cy="4.5" r="3.2" fill="currentColor" stroke="none" />}
 				</svg>
 			</IconButton>
-			{opened && (
-				<Panel key={`${where.workspace}/${where.conversation}`} where={where} onClose={() => setOpened(false)} />
+			{sheet.isOpen("schedule") && (
+				<Panel key={`${where.workspace}/${where.conversation}`} where={where} onClose={sheet.close} />
 			)}
 		</>
 	);
 }
 
 function Panel({ where, onClose }: { where: Where; onClose: () => void }) {
-	const { sheet, open } = useDialog(onClose);
-	const scope = useOverlayCommandScope();
 	const hold = useHeld(Outbox, {}, details);
 	const actions = Composer.useActions();
-	const [parts] = useState(() => actions.getValue());
-	const draft = readDraft(parts);
-	const close = () => sheet.close();
+	const [draft] = useState(() => readDraft(actions.getValue()));
 	const saved = () => {
 		// 只清掉打开面板时读到的草稿，不覆盖等待中写入的新内容。
-		if (draft?.length && actions.getValue() === parts) {
+		// 中文输入法上屏会产生新的数组，按正文和编辑器长度比较。
+		const current = readDraft(actions.getValue());
+		if (draft?.length && current?.text === draft.text && current.length === draft.length) {
 			actions.insert([], { at: { start: 0, end: draft.length } });
 			actions.clearHistory();
 		}
-		close();
+		onClose();
 	};
-	if (!open) return null;
 	return (
-		<Modal.Root
-			open
-			onOpenChange={(show) => {
-				if (!show) close();
-			}}
-		>
-			<Modal.Portal>
-				<Modal.Backdrop variant="blur" />
-				<Modal.Viewport>
-					<Modal.Popup
-						className={styles.popup}
-						ref={scope.ref}
-						data-wakeup-panel=""
-						onMouseDown={(e) => e.stopPropagation()}
-					>
-						<CommandScopeProvider scope={scope}>
-							<div className={styles.row}>
-								<Modal.Title>定时发送</Modal.Title>
-								<IconButton hierarchy="tertiary" aria-label="关闭" onClick={close}>
-									<CloseIcon />
-								</IconButton>
-							</div>
-							{hold.kind === "ready" ? (
-								<Mailbox box={hold.held} where={where} draft={draft?.text} saved={saved} />
-							) : (
-								<Modal.Description>
-									{hold.kind === "loading"
-										? "正在读取待发送消息…"
-										: hold.kind === "failed"
-											? hold.error
-											: "无法读取待发送消息"}
-								</Modal.Description>
-							)}
-						</CommandScopeProvider>
-					</Modal.Popup>
-				</Modal.Viewport>
-			</Modal.Portal>
-		</Modal.Root>
+		<SheetFrame title="定时发送" onClose={onClose}>
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: 只隔离输入框和“更多”菜单的事件，操作由子控件处理。 */}
+			{/* biome-ignore lint/a11y/useKeyWithClickEvents: 容器不执行操作。 */}
+			<div
+				className={styles.popup}
+				data-wakeup-panel=""
+				onClick={(event) => event.stopPropagation()}
+				onMouseDown={(event) => event.stopPropagation()}
+			>
+				{hold.kind === "ready" ? (
+					<Mailbox box={hold.held} where={where} draft={draft?.text} saved={saved} />
+				) : (
+					<p>
+						{hold.kind === "loading"
+							? "正在读取待发送消息…"
+							: hold.kind === "failed"
+								? hold.error
+								: "无法读取待发送消息"}
+					</p>
+				)}
+			</div>
+		</SheetFrame>
 	);
 }
 
@@ -136,7 +121,7 @@ type Props = { box: Box; where: Where; draft: string | undefined; saved: () => v
 function Mailbox({ box, where, draft, saved }: Props) {
 	const entries = box.data.entries;
 	const [view, setView] = useState<"compose" | "list" | Message>(() =>
-		entries.length && !draft?.trim() ? "list" : "compose",
+		entries.length && draft !== undefined && !draft.trim() ? "list" : "compose",
 	);
 	const action = useAction(box);
 	const edit = typeof view === "object" ? view : undefined;
@@ -253,15 +238,19 @@ function Queue({
 
 type FormProps = { box: Box; edit?: Message; initial: string; done: () => void; action: ReturnType<typeof useAction> };
 function Existing({ target, ...form }: FormProps & { target: Destination }) {
-	const agent = useSessionAgent(target.session, ["conversations"]);
+	const agent = useSessionAgent(target.session, ["conversations", "archivedSubagents"]);
 	const info =
 		agent.kind === "ready"
 			? agent.held.data.conversations.rows.find((row) => row.conversation === target.conversation)
 			: undefined;
+	const archived =
+		agent.kind === "ready" &&
+		agent.held.data.archivedSubagents.rows.some((row) => row.conversation === target.conversation);
 	const reset =
 		info?.run.kind === "failed" && info.run.detail ? resetTime(info.run.detail, info.lastActivityAt) : undefined;
 	return (
-		<Editor {...form} destination={async () => target} reset={reset}>
+		<Editor {...form} destination={async () => target} reset={reset} disabled={archived}>
+			{archived && <ErrorLine text="子代理已归档，请先恢复再预约。" />}
 			<div className={styles.note}>
 				{form.edit ? "编辑待发消息：" : "发送至："}
 				<Name session={target.session} />
@@ -282,6 +271,15 @@ function Start({ workspace, ...form }: FormProps & { workspace: WorkspaceId }) {
 	const [picked, setPicked] = useState<ModelChoice>();
 	const [location, setLocation] = useState<LocationChoice>();
 	const model = picked ?? defaults?.model ?? firstOffered(models);
+	const problem = () => {
+		if (place.kind === "failed") return place.error;
+		if (place.kind === "unavailable" || (place.kind === "ready" && !make)) return "无法在这里创建会话。";
+		if (nearest.kind === "failed") return nearest.error;
+		if (offered.kind === "failed") return offered.error;
+		if (offered.kind === "unavailable") return offered.why ?? "无法读取可用模型。";
+		if (models && !model) return "没有可用的模型，请先配置模型。";
+		return undefined;
+	};
 	const destination = async (ctx: Context, at: number) => {
 		if (created) return { session: created, conversation: ROOT_MAIN };
 		if (!make || !model || nearest.kind !== "ready") throw new Error("请确认工作区和模型");
@@ -328,7 +326,7 @@ function Start({ workspace, ...form }: FormProps & { workspace: WorkspaceId }) {
 						/>
 						<ModelPicker models={models} value={model} variant="ghost" onChange={setPicked} />
 					</div>
-					{!model && models && <ErrorLine text="没有可用的模型，请先配置模型。" />}
+					<ErrorLine text={problem()} />
 				</>
 			)}
 		</Editor>
@@ -392,6 +390,9 @@ function Editor({
 				placeholder="写给 Agent 的消息…"
 				rows={4}
 			/>
+			{text.startsWith("/") && (
+				<output className={styles.note}>定时发送会保留原文，不展开提示模板，也不执行斜杠命令。</output>
+			)}
 			<div className={styles.picks}>
 				<Button hierarchy="secondary" onClick={() => choose(30)}>
 					30 分钟后

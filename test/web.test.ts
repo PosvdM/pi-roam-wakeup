@@ -35,10 +35,11 @@ it("从新对话输入框预约首条消息，切到手机布局编辑和取消"
 				`[...document.querySelectorAll('${panel} button')].find(b=>b.getClientRects().length && b.textContent==='${label}').click()`,
 			);
 		await visible(clock);
-		await browser.type(prompt, "定时检查文档");
+		await browser.type(prompt, "/review 定时检查文档");
 		await browser.click(clock);
 		await visible(`${save}:not(:disabled)`);
-		assert.equal(await browser.evaluate(`document.querySelector('${panel} textarea').value`), "定时检查文档");
+		await visible(`${panel} output`);
+		assert.equal(await browser.evaluate(`document.querySelector('${panel} textarea').value`), "/review 定时检查文档");
 		await choose("额度重置后");
 		await visible(`${panel} input[aria-label=额度重置时间]`);
 		await choose("30 分钟后");
@@ -50,7 +51,7 @@ it("从新对话输入框预约首条消息，切到手机布局编辑和取消"
 		const entries = () =>
 			client.root(async (ctx) => until((await ctx.get(Outbox, {})).entries, () => true, ctx), context);
 		const [item] = await entries();
-		assert.equal(item?.text, "定时检查文档");
+		assert.equal(item?.text, "/review 定时检查文档");
 		await browser.size(PHONE);
 		await page.open(`/w/${workspace}/${item.session}?app=pi.coding.app`);
 		await visible(clock);

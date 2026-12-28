@@ -2,13 +2,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	inline-size: min(32rem, 100%);
-	max-block-size: 88dvh;
-	overflow: auto;
 	font-size: 14px;
-}
-.popup > * {
-	flex: none;
 }
 .row,
 .picks,
