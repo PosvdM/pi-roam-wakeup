@@ -1,4 +1,4 @@
-import { arr, method, obj, oneOf, str, viewer } from "@earendil-works/pi-roam/v1";
+import { arr, bool, method, obj, oneOf, opt, str, viewer } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { wakeup } from "./plugin.ts";
 
@@ -8,10 +8,13 @@ const id = str({ min: 36, max: 36 });
 const label = str({ min: 1, max: 120 });
 const at = str({ min: 17, max: 35 });
 const status = oneOf("pending", "sending");
-export const Create = obj({ label, at });
-export const Update = obj({ id, at });
+const create = { label, at };
+const update = { id, at };
+export const Create = obj({ ...create, awake: opt(bool()) });
+export const Update = obj({ ...update, awake: opt(bool()) });
 export const Cancel = obj({ id });
-export const Entry = obj({ id, label, kind: oneOf("timer"), at: str(), status });
+const entry = { id, label, kind: oneOf("timer"), at: str(), status };
+export const Entry = obj({ ...entry, awake: bool() });
 export const Result = obj({ status: oneOf("cancelled", "missing", "inflight") });
 export const List = obj({ entries: arr(Entry) });
 
@@ -21,9 +24,9 @@ const WakeV1 = wakeup.thing("tools", {
 	version: 1,
 	seed: { name: "会话唤醒", input: {} },
 	methods: {
-		create: method(Create, EntryV1),
+		create: method(obj(create), EntryV1),
 		watch: method(obj({ label, kind: oneOf("quota", "report") }), EntryV1),
-		update: method(Update, EntryV1),
+		update: method(obj(update), EntryV1),
 		cancel: method(Cancel, Result),
 		list: method(obj({}), obj({ entries: arr(EntryV1) })),
 	},
@@ -38,6 +41,16 @@ const WakeV1 = wakeup.thing("tools", {
 });
 
 /** 版本 2：只有定时提醒，没有 `watch`。 */
-export const Wake = WakeV1.evolve((e) =>
-	e.removeMethod("watch").result("create", Entry).result("update", Entry).result("list", List),
+const EntryV2 = obj(entry);
+const WakeV2 = WakeV1.evolve((e) =>
+	e
+		.removeMethod("watch")
+		.result("create", EntryV2)
+		.result("update", EntryV2)
+		.result("list", obj({ entries: arr(EntryV2) })),
+);
+
+/** 版本 3：创建和改期可指定防睡眠，结果和列表返回实际设置。 */
+export const Wake = WakeV2.evolve((e) =>
+	e.args("create", Create).args("update", Update).result("create", Entry).result("update", Entry).result("list", List),
 );

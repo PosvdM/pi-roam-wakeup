@@ -6,9 +6,11 @@ import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	arr,
+	bool,
 	BACKGROUND_CONTEXT as context,
 	createHost,
 	defineFacet,
+	evolveTable,
 	type Facet,
 	type Host,
 	int,
@@ -46,10 +48,25 @@ const columns = {
 const OldRow = obj(columns);
 type OldRow = Static<typeof OldRow>;
 const OldRows = wakeup.table("jobs", { version: 1, columns, key: ["session", "id"] });
+// 迁移后用版本 2 复查所有登记。旧表不能再打开迁移后的数据库。
+const MigratedRows = evolveTable(OldRows, (t) => t.add("awake", bool({ default: false })));
+const AllRows = wakeup.local("store", { version: 3, params: {}, members: { read: method(obj({}), arr(OldRow)) } });
+const migratedFacet = defineFacet((host) => {
+	host.serve(AllRows, (_, self) => {
+		const rows = self.table(MigratedRows);
+		return {
+			read: (_, ctx) =>
+				self.tx(
+					async (tx) => (await tx.page(rows, query(MigratedRows), 1000)).items.map(({ awake: _, ...row }) => row),
+					ctx,
+				),
+		};
+	});
+});
 const OldStore = wakeup.local("store", {
 	version: 1,
 	params: {},
-	members: { put: method(arr(OldRow)), read: method(obj({}), arr(OldRow)) },
+	members: { put: method(arr(OldRow)) },
 });
 const oldFacet = defineFacet((host) => {
 	host.serve(OldStore, (_, self) => {
@@ -60,7 +77,6 @@ const oldFacet = defineFacet((host) => {
 					for (const row of list) tx.put(rows, row);
 					return null;
 				}, ctx),
-			read: (_, ctx) => self.tx(async (tx) => (await tx.page(rows, query(OldRows), 1000)).items, ctx),
 		};
 	});
 });
@@ -88,6 +104,15 @@ const OldWake = wakeup.thing("tools", {
 		},
 	},
 });
+
+const Timer = obj({ id: uuid, label, kind: oneOf("timer"), at: str(), status: oneOf("pending", "sending") });
+const Version2 = OldWake.evolve((e) =>
+	e
+		.removeMethod("watch")
+		.result("create", Timer)
+		.result("update", Timer)
+		.result("list", obj({ entries: arr(Timer) })),
+);
 
 /** 用 `facet` 打开 `path` 的数据库，运行 `work` 后关闭。 */
 async function on<T>(path: string, facet: Facet<PiRoamPrincipal>, work: (host: Host<PiRoamPrincipal>) => Promise<T>) {
@@ -141,7 +166,10 @@ it("打开 0.2.0 的数据库后只处理 timer，旧监控登记原样保留且
 		const store = await host.get(Store, {}, context);
 		const jobs = async () => (await store.rows.all.page({}, 256, context)).items;
 		const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
-		assert.deepEqual((await jobs()).toSorted(byId), [waiting, sending].toSorted(byId));
+		assert.deepEqual(
+			(await jobs()).toSorted(byId),
+			[waiting, sending].map((row) => ({ ...row, awake: false })).toSorted(byId),
+		);
 		const { entries } = await store.list({ session }, context);
 		assert.deepEqual(
 			entries.map(({ label, kind, status }) => [label, kind, status]).sort(),
@@ -151,14 +179,14 @@ it("打开 0.2.0 的数据库后只处理 timer，旧监控登记原样保留且
 			].sort(),
 		);
 		for (const { id, at } of [quota, alarm]) {
-			assert.equal(await store.claim({ session, id, at }, context), false);
+			assert.equal(await store.claim({ session, awake: false, id, at }, context), false);
 			assert.deepEqual(await store.remove({ session, id }, context), { status: "missing" });
 			await assert.rejects(store.update({ session, id, at: soon() }, context));
 		}
 		// 重启前已开始投递的提醒可以继续投递，但不能改期。
-		assert.equal(await store.claim({ session, id: sending.id, at: sending.at }, context), true);
+		assert.equal(await store.claim({ session, awake: false, id: sending.id, at: sending.at }, context), true);
 		await assert.rejects(store.update({ session, id: sending.id, at: soon() }, context));
-		assert.equal(await store.claim({ session, id: waiting.id, at: waiting.at }, context), true);
+		assert.equal(await store.claim({ session, awake: false, id: waiting.id, at: waiting.at }, context), true);
 		assert.ok((await jobs()).every((item) => item.reason === reason));
 		assert.deepEqual(await store.remove({ session, id: sending.id }, context), { status: "inflight" });
 		assert.deepEqual(await store.remove({ session, id: waiting.id }, context), { status: "inflight" });
@@ -176,12 +204,12 @@ it("打开 0.2.0 的数据库后只处理 timer，旧监控登记原样保留且
 			/唤醒队列已满/,
 		);
 	});
-	const kept = await on(path, oldFacet, async (host) => (await host.get(OldStore, {}, context)).read({}, context));
+	const kept = await on(path, migratedFacet, async (host) => (await host.get(AllRows, {}, context)).read({}, context));
 	const sorted = (rows: readonly OldRow[]) => rows.toSorted((a, b) => a.id.localeCompare(b.id));
 	assert.deepEqual(sorted(kept.filter((item) => item.kind !== "timer")), sorted(watched));
 });
 
-it("使用版本 1 接口的调用方仍能管理提醒，不能登记监控", async () => {
+it("版本 1 和 2 的调用方仍能管理提醒，不会收到新字段，不能登记监控", async () => {
 	const root = fileURLToPath(new URL("../", import.meta.url));
 	const w = await kindServer({ name: wakeup.name, root, server }, Wake, context);
 	try {
@@ -193,12 +221,19 @@ it("使用版本 1 接口的调用方仍能管理提醒，不能登记监控", a
 				const use = withTicks(await ctx.get(OldWake.contract, { workspace, thing }), "use")!;
 				const made = await use.create({ label: "检查", at: soon() }, ctx);
 				assert.equal(made.kind, "timer");
+				assert.ok(!("awake" in made));
 				const at = soon(20);
 				assert.deepEqual(await use.update({ id: made.id, at }, ctx), { ...made, at });
 				assert.deepEqual(await use.list({}, ctx), { entries: [{ ...made, at }] });
 				await assert.rejects(use.watch({ label: "监控", kind: "quota" }, ctx));
 				assert.deepEqual(await use.cancel({ id: made.id }, ctx), { status: "cancelled" });
 				assert.deepEqual(await use.list({}, ctx), { entries: [] });
+				const v2 = withTicks(await ctx.get(Version2.contract, { workspace, thing }), "use")!;
+				const other = await v2.create({ label: "检查", at: soon() }, ctx);
+				assert.ok(!("awake" in other));
+				assert.deepEqual(await v2.update({ id: other.id, at }, ctx), { ...other, at });
+				assert.deepEqual(await v2.list({}, ctx), { entries: [{ ...other, at }] });
+				await v2.cancel({ id: other.id }, ctx);
 			},
 			context,
 			{ principal: { kind: "worker", session } },

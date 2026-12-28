@@ -29,7 +29,8 @@ it("空闲会话重启后按改期时间醒来，不重复投递或误发已取�
 		const code = `const at = new Date(Date.now()+300000).toISOString();
  const a=await tools.posvdm__wakeup__tools__create({label:'取消测试',at});
  await tools.posvdm__wakeup__tools__cancel({id:a.id});
- const b=await tools.posvdm__wakeup__tools__create({label:'测试',at});
+ const b=await tools.posvdm__wakeup__tools__create({label:'测试',at,awake:false});
+ if(b.awake !== false) throw Error('未关闭防睡眠');
  return await tools.posvdm__wakeup__tools__update({id:b.id,at:new Date(Date.now()+14000).toISOString()});`;
 		const provider = await testModelProvider(
 			t,
@@ -86,6 +87,7 @@ it("空闲会话重启后按改期时间醒来，不重复投递或误发已取�
 		const { entries } = await list(session);
 		assert.equal(entries.length, 1, JSON.stringify(entries));
 		assert.equal(entries[0]!.label, "测试");
+		assert.equal(entries[0]!.awake, process.platform === "darwin" || process.platform === "win32");
 		assert.ok(Date.parse(entries[0]!.at) < Date.now() + 20000);
 		const other = await create();
 		assert.equal((await list(other)).entries.length, 0);
@@ -108,11 +110,14 @@ it("空闲会话重启后按改期时间醒来，不重复投递或误发已取�
 			const store = await ctx.get(Store, {});
 			const key = { session: other, id: race.id };
 			const changed = await store.update({ ...key, at: new Date(Date.now() + 120000).toISOString() }, ctx);
-			const claim = (at: string) => store.claim({ ...key, at: Date.parse(at) }, ctx);
+			const claim = (at: string, awake = true) => store.claim({ ...key, at: Date.parse(at), awake }, ctx);
 			assert.equal(await claim(race.at), false);
-			assert.equal(await claim(changed.at), true);
-			assert.equal((await store.remove(key, ctx)).status, "inflight");
+			// 仅改防睡眠设置也应让旧快照失效。
+			await store.update({ ...key, at: changed.at, awake: false }, ctx);
 			assert.equal(await claim(changed.at), false);
+			assert.equal(await claim(changed.at, false), true);
+			assert.equal((await store.remove(key, ctx)).status, "inflight");
+			assert.equal(await claim(changed.at, false), false);
 		}, context);
 		await t.host.root(
 			async (ctx) =>

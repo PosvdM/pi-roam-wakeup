@@ -73,25 +73,35 @@ export const acquirers: Partial<Record<NodeJS.Platform, Acquire>> = {
 	darwin: holdWith("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)]),
 };
 
-/** 一台电脑只持有一个请求，最后一条定时消息离开发件箱时放行。 */
-export function powerGuard(acquire: Acquire | undefined, report: (err: Error) => void) {
+/** 同一个调度器只持有一个请求。成功投递后留一分钟供会话启动；取消或丢弃不延长。 */
+export function powerGuard(acquire: Acquire | undefined, report: (err: Error) => void, now = () => performance.now()) {
 	let release: (() => void) | undefined;
 	let retryAt = 0;
-	return (needed: boolean) => {
-		if (!needed) {
+	let graceUntil = 0;
+	return {
+		delivered() {
+			graceUntil = now() + 60_000;
+		},
+		update(needed: boolean) {
+			if (!needed && now() >= graceUntil) {
+				release?.();
+				release = undefined;
+			} else if (acquire && !release && now() >= retryAt) {
+				const lost = (err: Error) => {
+					release = undefined;
+					retryAt = now() + 60_000;
+					report(err);
+				};
+				try {
+					release = acquire(lost);
+				} catch (err) {
+					lost(err instanceof Error ? err : new Error(String(err)));
+				}
+			}
+		},
+		close() {
 			release?.();
 			release = undefined;
-		} else if (acquire && !release && performance.now() >= retryAt) {
-			const lost = (err: Error) => {
-				release = undefined;
-				retryAt = performance.now() + 60_000;
-				report(err);
-			};
-			try {
-				release = acquire(lost);
-			} catch (err) {
-				lost(err instanceof Error ? err : new Error(String(err)));
-			}
-		}
+		},
 	};
 }
