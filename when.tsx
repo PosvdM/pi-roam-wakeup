@@ -71,9 +71,13 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 	const adds = useAction(box);
 	const removes = useAction(box);
 	const { presets } = box.data;
-	const picked = currentPick(props.picked, presets, reset);
-	const at = dueAt(picked, custom, reset, now);
+	const picked = currentPick(props.picked, presets);
+	const at = dueAt(picked, custom, now);
 	const bad = timeError(at, now);
+	const coming = reset !== undefined && reset > now ? reset : undefined;
+	const chosen = picked !== "custom" && picked.kind === "reset";
+	// 选中以后过了时间也留着，让人看到为什么不能安排。
+	const shown = chosen ? picked.at : coming;
 	const choose = (next: Picked) => {
 		setAdding(false);
 		pick(next);
@@ -88,7 +92,7 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 			<div className={styles.when} role="group" aria-label="什么时候开始">
 				{presets.map((preset) => {
 					const name = presetName(preset);
-					const on = typeof picked === "object" && presetKey(picked) === presetKey(preset);
+					const on = picked === preset;
 					return (
 						<span className={styles.option} key={presetKey(preset)} data-on={on || undefined}>
 							<button type="button" aria-pressed={on} onClick={() => choose(preset)}>
@@ -120,11 +124,14 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 				>
 					{adding ? <CheckIcon /> : <AddIcon />}
 				</button>
-				{/* 时间过了就收起来。已经选中的留着，让人看到为什么不能安排。 */}
-				{reset !== undefined && (reset > now || picked === "reset") && (
-					<span className={styles.option} data-on={picked === "reset" || undefined}>
-						<button type="button" aria-pressed={picked === "reset"} onClick={() => choose("reset")}>
-							额度重置后<small>{resetHint(reset, now)}</small>
+				{shown !== undefined && (
+					<span className={styles.option} data-on={chosen || undefined}>
+						<button
+							type="button"
+							aria-pressed={chosen}
+							onClick={() => choose({ kind: "reset", at: coming ?? shown })}
+						>
+							额度重置后<small>{resetHint(shown, now)}</small>
 						</button>
 					</span>
 				)}

@@ -31,7 +31,7 @@ type Actions = ComposerActions<Chip>;
 export type EditorHandle = {
 	/** 把内容放到最前面，已经写的留在后面。 */
 	readonly put: (value: readonly Segment[]) => void;
-	/** 不要这份草稿了，没传完的附件也不要。 */
+	/** 不要这份草稿了，没传完的附件和报错也不要。 */
 	readonly clear: () => void;
 	readonly submit: () => void;
 };
@@ -40,7 +40,12 @@ const DEVICE = { kind: ThisDevice } as const;
 const NOTHING = [] as const;
 const SLOTS = ["controls", "suggestions"] as const;
 
-type Uploads = { readonly left: number; readonly failed?: string };
+type Uploads = {
+	readonly left: number;
+	readonly failed?: string;
+	/** 这份草稿放弃过几次。 */
+	readonly dropped?: number;
+};
 /** 每份草稿的附件传得怎么样。离开页面会中断上传，回来时靠它提醒。 */
 const Uploads = plugin(wakeup.name).pageSlot<Uploads>("uploads", { initial: { left: 0 } });
 
@@ -71,21 +76,21 @@ function useUploads(
 	const at = machine ?? device;
 	const files = useHeld(Files, at === undefined ? undefined : { workspace, machine: at }, NOTHING);
 	const action = useAction(files.kind === "ready" ? files.held : undefined);
-	const [{ left, failed }, setUploads] = usePageSlot(Uploads, draft);
-	const fail = (failed: string) => setUploads(({ left }) => ({ left, failed }));
+	const [{ left, failed, dropped = 0 }, setUploads] = usePageSlot(Uploads, draft);
+	const fail = (failed: string) => setUploads((now) => ({ ...now, failed }));
 	const life = useRef<AbortController>(undefined);
 	useLayoutEffect(() => {
 		const open = new AbortController();
 		life.current = open;
 		// 打开时就有没传完的，是上次离开时中断的。
-		setUploads((now) => (now.left ? { left: 0, failed: "有附件没传完，请重新添加" } : now));
+		setUploads((now) => (now.left ? { ...now, left: 0, failed: "有附件没传完，请重新添加" } : now));
 		return () => open.abort();
 	}, [setUploads]);
 	const upload = async (list: readonly File[]) => {
 		const signal = life.current?.signal;
 		if (files.kind !== "ready" || at === undefined || !signal) return fail("现在不能添加附件");
 		const { plain } = files.held;
-		setUploads(({ left }) => ({ left: left + list.length }));
+		setUploads(({ failed: _, ...now }) => ({ ...now, left: now.left + list.length }));
 		for (const file of list) {
 			const result = await action.overlap(async (ctx) => {
 				const { url, path } = await plain.attach({ name: file.name }, withAbortSignal(signal, ctx));
@@ -110,11 +115,12 @@ function useUploads(
 	return {
 		left,
 		failed,
+		dropped,
 		disabled: files.kind !== "ready",
 		upload,
 		/** 去掉上一条的提醒，后来加的照常传。 */
-		sent: () => setUploads(({ left }) => ({ left })),
-		drop: () => setUploads({ left: 0 }),
+		sent: () => setUploads(({ failed: _, ...now }) => now),
+		drop: () => setUploads({ left: 0, dropped: dropped + 1 }),
 	};
 }
 
@@ -152,7 +158,7 @@ export function Editor(props: EditorProps) {
 	const waiting = useRef<(readonly Segment[])[]>([]);
 	const [over, setOver] = useState(false);
 	const uploads = useUploads(draft, workspace, machine, (chip) => composer.current?.insert([chip as never]));
-	const { left, failed, disabled } = uploads;
+	const { left, failed, disabled, dropped } = uploads;
 	const attach = useMemo<AttachState>(
 		() => ({ left, failed, disabled, pick: () => input.current?.click() }),
 		[left, failed, disabled],
@@ -229,7 +235,8 @@ export function Editor(props: EditorProps) {
 					}}
 				/>
 				<Composer
-					draft={draft}
+					// 保存失败的原因 Roam 按草稿名记着，放弃过就换一个名字，免得下次打开还在。
+					draft={dropped ? `${draft}/${dropped}` : draft}
 					ref={composer}
 					where={where}
 					location={folder}

@@ -5,7 +5,8 @@ const day = 86_400_000;
 /** 报错里的重置时间会有几秒误差，多等 30 秒再发。 */
 export const afterReset = 30_000;
 
-export type Picked = Preset | "reset" | "custom";
+/** 选中的时间。额度重置时间选中就记下来，过了也不会自己换成别的。 */
+export type Picked = Preset | { readonly kind: "reset"; readonly at: number } | "custom";
 /** 日期和时间输入框里的值，只到分钟。 */
 export type Fields = { readonly date: string; readonly time: string };
 
@@ -88,14 +89,13 @@ export function toPreset(kind: Preset["kind"], value: string): Preset | undefine
 	return hours + minutes ? { kind, minutes: hours * 60 + minutes } : undefined;
 }
 
-/** 选中的常用时间可能在别处删掉了，额度重置时间也可能读不到了，这时改选第一个。 */
-export function currentPick(picked: Picked | undefined, presets: readonly Preset[], reset: number | undefined): Picked {
-	if (picked === "custom" || (picked === "reset" && reset !== undefined)) return picked;
-	const kept =
-		typeof picked === "object" ? presets.find((preset) => presetKey(preset) === presetKey(picked)) : undefined;
+/** 选中的常用时间可能在别处删掉了，这时改选第一个。返回的常用时间就是 `presets` 里的那一个。 */
+export function currentPick(picked: Picked | undefined, presets: readonly Preset[]): Picked {
+	if (picked === "custom" || picked?.kind === "reset") return picked;
+	const kept = picked && presets.find((preset) => presetKey(preset) === presetKey(picked));
 	return kept ?? presets[0] ?? "custom";
 }
-export function dueAt(picked: Picked, custom: Fields, reset: number | undefined, now: number) {
+export function dueAt(picked: Picked, custom: Fields, now: number) {
 	if (picked === "custom") return parseFields(custom);
-	return picked === "reset" ? (reset ?? Number.NaN) : presetAt(picked, now);
+	return picked.kind === "reset" ? picked.at : presetAt(picked, now);
 }

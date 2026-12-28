@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as context, sessionOf, until } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import type { ModelId } from "@earendil-works/pi-roam/v1/providers";
-import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	BROWSER_SKIP,
@@ -119,7 +121,7 @@ const boxOf = (ctx: BoxContext) => ctx.get(Outbox, {});
 
 it("从新会话页带着内容来安排新对话，加附件和常用时间，再到管理页编辑、撤销和发送", { skip: BROWSER_SKIP }, (test) => {
 	const script = ["看完了", callAnswer("bash", { command: "sleep 20" })];
-	return roam(test, DESKTOP, script, async ({ page, browser, pi, box, entries, presets, ...on }) => {
+	return roam(test, DESKTOP, script, async ({ page, browser, server, pi, box, entries, presets, ...on }) => {
 		await page.open("/?app=pi.coding.app");
 		await browser.type(field, "检查文档 ");
 		await browser.click("[data-wakeup-clock]");
@@ -128,12 +130,12 @@ it("从新会话页带着内容来安排新对话，加附件和常用时间，�
 		await on.visible("[data-wakeup-attach]:not(:disabled)");
 
 		// 选文件、粘贴和拖放走同一条上传。
-		const files = (name: string, then: string) =>
+		const files = (name: string, then: string, scope = "[data-wakeup-new]") =>
 			browser.evaluate(`(() => {
 				const files = new DataTransfer();
 				files.items.add(new File(["附件里的内容"], ${JSON.stringify(name)}));
-				const field = document.querySelector(${JSON.stringify(field)});
-				const input = document.querySelector("[data-wakeup-file]");
+				const field = document.querySelector("${scope} ${field}");
+				const input = document.querySelector("${scope} [data-wakeup-file]");
 				const how = { bubbles: true, cancelable: true };
 				${then}
 			})()`);
@@ -204,12 +206,36 @@ it("从新会话页带着内容来安排新对话，加附件和常用时间，�
 		await on.press("编辑");
 		await on.says(row("editing"), "三.txt");
 		await browser.type(`${row("editing")} ${field}`, "，改到一半");
+		const catching = `[...document.querySelector("${row("editing")}").querySelectorAll("[role=switch]")].at(-1)`;
+		await browser.evaluate(`${catching}.click()`);
+		// 接着去改另一条，再去别的页面，改到一半的内容和设置都还在。
+		const { id, revision, to, at, awake, catchUp } = planned!;
+		const plan = { to, at: at + 60_000, awake, catchUp, parts: ["另一条"] };
+		const other = await box((box, ctx) => box.create(plan, ctx));
+		const second = `${row("editing")} ~ ${row("editing")}`;
+		await on.press("编辑");
+		await on.says(second, "另一条");
 		await on.press("新对话");
 		await on.visible("[data-wakeup-new]");
-		await on.press("管理1");
+		await on.press("管理2");
 		await on.says(row("editing"), "，改到一半");
+		assert.equal(await browser.evaluate(`${catching}.ariaChecked`), "false");
+		// 保存失败后放弃，再打开时内容是原来的，也没有上次的报错。
+		await browser.evaluate("window.fetch = () => new Promise(() => {})");
+		await files("五.txt", choose, second);
+		await on.says(second, "正在上传 1 个附件");
+		await browser.type(`${second} ${field}`, "，改过");
+		await on.press("保存", second);
+		await on.says(second, "附件还在上传，传完再试");
+		await on.press("不改了", second);
+		await on.gone(second);
+		await on.press("编辑");
+		await on.says(second, "另一条");
+		assert.doesNotMatch(await browser.text(second), /改过|附件/);
+		await on.press("不改了", second);
+		await box((box, ctx) => box.cancel({ id: other.id, revision: other.revision }, ctx));
+		await entries(1);
 		// 另一台设备先改了同一条，这边不能盖掉。
-		const { id, revision, to, at, awake, catchUp } = planned!;
 		const elsewhere = { id, revision, to, at, awake, catchUp, parts: ["手机上改的"] };
 		await box((box, ctx) => box.edit(elsewhere, ctx));
 		await on.press("保存");
@@ -259,6 +285,25 @@ it("从新会话页带着内容来安排新对话，加附件和常用时间，�
 		await on.says("[data-wakeup-waiting]", "跑完告诉我");
 		await entries(1);
 		await on.visible("[data-composer-stop]");
+
+		// 从项目的新会话页点时钟，内容带过去，也安排在这个项目里。
+		const project = await server.host.root(async (ctx) => {
+			const device = await ctx.get(OneThing, { kind: ThisDevice.name });
+			const machine = await until(device.thing, (thing) => thing !== undefined, ctx);
+			const input = { machine, folder: server.home } as never;
+			const by = { kind: "person", person: page.as.person } as const;
+			const place = { workspace: pi, name: "网站改版", input, by };
+			return (await makeWorkspace(await ctx.get(Things, {}), Project, place, ctx)).workspace;
+		}, context);
+		await page.open(`/w/${pi}/${project}?app=pi.coding.app`);
+		await browser.type(field, "整理项目文档");
+		await browser.click("[data-wakeup-clock]");
+		await on.says(`[data-wakeup-new] ${field}`, "整理项目文档");
+		await on.says("[data-wakeup-new]", "在「网站改版」里新建");
+		await browser.click("[data-composer-send]");
+		await on.visible("[data-wakeup-note]");
+		const last = (await entries(2)).find(({ parts }) => said(parts).includes("整理项目文档"));
+		assert.equal(last?.to.kind === "new" && last.to.workspace, project);
 	});
 });
 

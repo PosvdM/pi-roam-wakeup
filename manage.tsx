@@ -26,8 +26,8 @@ type Editing = Choice & {
 	readonly options: Options;
 	readonly fields: Fields;
 };
-/** 正在改的那条。去别的页面再回来，还停在编辑里。 */
-const Editing = plugin(wakeup.name).pageSlot<Editing | null>("editing", { initial: null });
+/** 正在改的几条，按编号记。去别的页面再回来，还停在编辑里。 */
+const Editing = plugin(wakeup.name).pageSlot<Readonly<Record<string, Editing>>>("editing", { initial: {} });
 
 /** 内容和设置，不含投递状态。 */
 const contentOf = ({ to, parts, at, awake, catchUp }: Message) => JSON.stringify([to, parts, at, awake, catchUp]);
@@ -46,10 +46,6 @@ function Lists({ box, start }: Props & { readonly box: Box<typeof READ> }) {
 	// 刚取消的留在原处，离开页面前都能撤销。版本号已经是取消以后的。
 	const [cancelled, setCancelled] = useState<readonly Message[]>([]);
 	const [editing, setEditing] = usePageSlot(Editing);
-	const change = useCallback(
-		(part: Partial<Editing>) => setEditing((now) => now && { ...now, ...part }),
-		[setEditing],
-	);
 	const [changed, setChanged] = useState<string>();
 	const [keyed, setKeyed] = useState<string>();
 	const [seen] = useState(() => new Set(sent.map(({ id }) => id)));
@@ -64,24 +60,24 @@ function Lists({ box, start }: Props & { readonly box: Box<typeof READ> }) {
 		...entries
 			.filter(({ id }) => !gone.some((item) => item.id === id))
 			// 正在改的一直留在原来那一组，挪走的话输入框会重新打开。
-			.map((item) => (item.id === editing?.item.id ? editing.item : item)),
+			.map((item) => editing[item.id]?.item ?? item),
 		...gone,
 	].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 	const row = (item: Message) => {
 		// 用键盘操作时，焦点要跟到换上来的按钮。鼠标点的不用，免得多出一圈焦点框。
 		const acted = () => setKeyed(document.activeElement?.matches(":focus-visible") ? item.id : undefined);
-		if (item === editing?.item)
+		const value = editing[item.id];
+		if (value?.item === item)
 			return (
 				<EditRow
 					key={item.id}
 					box={box}
 					canKeepAwake={canKeepAwake}
-					value={editing}
+					value={value}
 					live={entries.find(({ id }) => id === item.id) ?? item}
-					change={change}
 					acted={acted}
 					close={(saved) => {
-						setEditing(null);
+						setEditing(({ [item.id]: _, ...others }) => others);
 						if (saved) setChanged(item.id);
 					}}
 				/>
@@ -98,7 +94,8 @@ function Lists({ box, start }: Props & { readonly box: Box<typeof READ> }) {
 				edit={() => {
 					const { status, at, awake, catchUp } = item;
 					const fields = fieldsOf(status === "pending" ? at : Date.now() + 30 * minute);
-					setEditing({ item: item as Editing["item"], options: { awake, catchUp }, fields });
+					const value = { item: item as Editing["item"], options: { awake, catchUp }, fields };
+					setEditing((now) => ({ ...now, [item.id]: value }));
 				}}
 				cancel={(on) =>
 					setCancelled((list) => {
@@ -327,8 +324,14 @@ type EditRowProps = {
 	readonly acted: () => void;
 	readonly close: (saved: boolean) => void;
 };
-function EditRow(props: EditRowProps) {
-	const { to } = props.value.item;
+function EditRow(row: Omit<EditRowProps, "change">) {
+	const { id, to } = row.value.item;
+	const [, setEditing] = usePageSlot(Editing);
+	const change = useCallback(
+		(part: Partial<Editing>) => setEditing((now) => (now[id] ? { ...now, [id]: { ...now[id], ...part } } : now)),
+		[setEditing, id],
+	);
+	const props = { ...row, change };
 	return to.kind === "new" ? <EditNew {...props} to={to} /> : <EditChat {...props} to={to} />;
 }
 function EditNew({ to, ...props }: EditRowProps & { readonly to: Start }) {

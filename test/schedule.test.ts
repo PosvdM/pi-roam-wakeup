@@ -80,19 +80,18 @@ it("同一个时间框既能填多久以后，也能填几点", () => {
 	]);
 });
 
-it("选中的常用时间删掉后改选第一个，删光后改选自定义时间", () => {
+it("选中的常用时间删掉后改选第一个，删光后改选自定义时间。选好的额度重置时间过了也不变", () => {
 	const presets = [after(30), after(60)];
 	const custom = { date: "2026-12-30", time: "09:00" };
-	assert.deepEqual(currentPick(undefined, presets, undefined), after(30));
-	assert.deepEqual(currentPick(after(60), presets, undefined), after(60));
-	assert.deepEqual(currentPick(clock("08:00"), presets, undefined), after(30));
-	assert.equal(currentPick(after(30), [], undefined), "custom");
-	// 额度重置时间读不到时，这个选项也会消失。
-	assert.equal(currentPick("reset", presets, now + 1), "reset");
-	assert.deepEqual(currentPick("reset", presets, undefined), after(30));
-	assert.equal(dueAt("reset", custom, now + 5, now), now + 5);
-	assert.equal(dueAt("custom", custom, undefined, now), new Date(2026, 11, 30, 9).getTime());
-	assert.equal(dueAt(after(1), custom, undefined, now), now + 60_000);
+	assert.deepEqual(currentPick(undefined, presets), after(30));
+	assert.equal(currentPick(after(60), presets), presets[1]);
+	assert.deepEqual(currentPick(clock("08:00"), presets), after(30));
+	assert.equal(currentPick(after(30), []), "custom");
+	const reset = { kind: "reset", at: now - 1 } as const;
+	assert.equal(currentPick(reset, presets), reset);
+	assert.equal(timeError(dueAt(reset, custom, now), now), "这个时间已经过了");
+	assert.equal(dueAt("custom", custom, now), new Date(2026, 11, 30, 9).getTime());
+	assert.equal(dueAt(after(1), custom, now), now + 60_000);
 });
 
 it("长粘贴和引用按发送时的样子还原，提及和附件原样保留，没传好的附件会标出来", () => {

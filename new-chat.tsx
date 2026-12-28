@@ -119,7 +119,7 @@ function Compose({ box, workspace, manage }: ComposeProps) {
 					send={async (parts, ctx) => {
 						const now = Date.now();
 						// 按下的那一刻才算时间，和下面显示的一样。
-						const at = dueAt(currentPick(picked, presets, reset), custom, reset, now);
+						const at = dueAt(currentPick(picked, presets), custom, now);
 						const issue = timeError(at, now) ?? problem;
 						if (issue || !start) throw new Error(issue ?? "正在读取模型和目录，请稍等");
 						const plan = { to: start, parts, at, ...options, awake: options.awake && canKeepAwake };
