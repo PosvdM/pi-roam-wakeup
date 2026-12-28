@@ -14,6 +14,8 @@ pi-roam plugin install npm:pi-roam-wakeup
 
 如果 Roam 没有附带 npm（如 Windows 版或 macOS App），可从 npm 下载包，解压到 `~/.config/pi/plugins/pi-roam-wakeup/`，让 `plugin.json` 位于这个目录的顶层。不需要在目录中运行 `npm install`。只用一种安装方式。手动更新时，先把原目录备份到插件目录以外，再重新安装。
 
+如果用过 0.2.0 或更早版本的 `watch`，升级前请先停止看门狗并取消监控登记。新版忽略旧监控登记，保留定时提醒。未取消的监控登记在退回旧版后可能再次触发。
+
 ### Windows（PowerShell）
 
 ```powershell
