@@ -2,7 +2,7 @@
 
 在 [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) 的输入框旁点时钟，给已有对话定时发消息，或预约新任务。插件把正文和发送时间保存在 Roam 服务端，预约时不调用模型。关闭浏览器后仍能发送。不需要安装其他第三方插件。插件名为 `posvdm.wakeup`。
 
-主代理也可以给自己设定时提醒。配合 [autopilot](https://github.com/PosvdM/Skills/tree/bcf7edb5dcbf33e5a8f9693c98deb5b527f74b9b/skills/autopilot) 的看门狗，还能在额度告急或监控异常时收到提醒。人的消息和代理的提醒分开管理。
+主代理也可以给自己设定时提醒。人的消息和代理的提醒分开管理。
 
 ## 安装
 
@@ -48,7 +48,7 @@ try {
 
 ### 确认安装
 
-手动安装后，如果 Roam 已在运行，执行 `pi-roam apply` 加载插件。否则下次启动时自动加载。打开对话，确认发送按钮旁边出现时钟。主代理可用 `api("posvdm__wakeup__tools")` 确认以下五个工具可用。
+手动安装后，如果 Roam 已在运行，执行 `pi-roam apply` 加载插件。否则下次启动时自动加载。打开对话，确认发送按钮旁边出现时钟。主代理可用 `api("posvdm__wakeup__tools")` 确认 `create`、`update`、`list` 和 `cancel` 四个工具可用。
 
 ## 定时发送
 
@@ -73,9 +73,8 @@ return await tools.posvdm__wakeup__tools__create({
 ```
 
 - `create({label, at})` 接受带时区的 ISO 8601 时间，限未来 30 天。用途 `label` 用一行非敏感文字，同会话内未完成的用途不能重名。每会话最多 24 项，服务端共 256 项。提醒会启动模型，可能消耗额度。
-- `list({})` 返回本会话的 `entries`，包括 `id`、用途、类型、UTC 时间和状态。按 `id` 用 `update({id, at})` 改期（仅 `pending` 定时提醒），或 `cancel({id})` 取消。`cancelled` 表示已取消，`missing` 表示没有这项，`inflight` 停止重试但可能已经送达。
-- `watch({label, kind})` 登记 `quota` 或 `report`，`at` 为登记时间。3 分钟内在服务端同机、同用户下启动 `autopilot` 的对应脚本，传 `--wake <id>`。脚本运行、额度复核和重挂步骤见该 Skill。取消登记不会停止脚本。
-- 服务每 5 秒检查一次。停机期间不投递，恢复后补投。发现归档或移除的会话就清理登记。禁用或卸载前先停掉看门狗并取消待办，避免恢复后触发。唤醒只表示投递输入，模型或网络故障仍可能中断任务。
+- `list({})` 返回本会话的 `entries`，包括 `id`、用途、类型、UTC 时间和状态。按 `id` 用 `update({id, at})` 改期（仅限 `pending`），或 `cancel({id})` 取消。`cancelled` 表示已取消，`missing` 表示没有这项，`inflight` 停止重试但可能已经送达。
+- 服务每 5 秒检查一次。停机期间不投递，恢复后补投。发现归档或移除的会话就清理提醒。禁用或卸载前先取消待办，避免恢复后触发。唤醒只表示投递输入，模型或网络故障仍可能中断任务。
 
 ## 维护和测试
 
@@ -87,7 +86,7 @@ npm run check
 npm test
 ```
 
-测试、发布、投递去重和看门狗信号协议见[维护说明](https://github.com/PosvdM/pi-roam-wakeup/blob/main/docs/maintenance.md)。
+测试、发布、投递去重和数据兼容见[维护说明](https://github.com/PosvdM/pi-roam-wakeup/blob/main/docs/maintenance.md)。
 
 ## 许可证
 
