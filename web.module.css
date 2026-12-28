@@ -1,0 +1,119 @@
+.popup {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	inline-size: min(32rem, 100%);
+	max-block-size: 88dvh;
+	overflow: auto;
+	font-size: 14px;
+}
+.popup > * {
+	flex: none;
+}
+.row,
+.picks,
+.buttons,
+.tabs,
+.check {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.row {
+	justify-content: space-between;
+}
+.tabs {
+	padding-block-end: 10px;
+	border-block-end: 1px solid var(--semantic-color-border-primary);
+}
+.buttons {
+	justify-content: end;
+}
+.editor {
+	border: 0;
+	padding: 0;
+	margin: 0;
+	min-inline-size: 0;
+}
+.editor,
+.queue,
+.card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+}
+.card {
+	gap: 8px;
+	border-radius: 12px;
+	border: 1px solid var(--semantic-color-border-primary);
+	padding: 12px;
+}
+.note,
+.link {
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+.link {
+	background: transparent;
+	border: 0;
+	padding: 0;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	text-align: start;
+	cursor: pointer;
+}
+.preview {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-block-size: 8rem;
+	overflow: auto;
+}
+.text,
+.date {
+	border: 1px solid var(--semantic-color-border-primary);
+	border-radius: 10px;
+	font: inherit;
+	line-height: 1.5;
+	color: inherit;
+	background: var(--semantic-color-background-fill-secondary);
+	padding: 8px 10px;
+	box-sizing: border-box;
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
+.text {
+	resize: vertical;
+	min-block-size: 5rem;
+}
+.picks {
+	gap: 4px;
+}
+.picks > * {
+	max-inline-size: 100%;
+	overflow-wrap: anywhere;
+}
+.check input {
+	appearance: auto;
+	inline-size: 16px;
+	block-size: 16px;
+}
+.check {
+	cursor: pointer;
+	min-block-size: 24px;
+}
+@media (max-width: 480px) {
+	.text,
+	.date {
+		font-size: 16px;
+	}
+	.date {
+		width: 100%;
+	}
+	.picks button {
+		font-size: 13px;
+		padding-inline: 8px;
+	}
+}

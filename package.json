@@ -1,13 +1,14 @@
 {
 	"name": "pi-roam-wakeup",
-	"version": "0.1.1",
-	"description": "Pi Roam 插件：定时唤醒原会话，接收自动驾驶的额度预警和看门狗故障提醒",
+	"version": "0.2.0",
+	"description": "Pi Roam 插件：定时发送消息、启动新任务、唤醒会话，接收自动驾驶的额度预警和看门狗故障提醒",
 	"keywords": [
 		"pi-roam",
 		"pi",
 		"wakeup",
 		"reminder",
-		"定时唤醒"
+		"定时唤醒",
+		"定时发送"
 	],
 	"license": "AGPL-3.0-or-later",
 	"homepage": "https://github.com/PosvdM/pi-roam-wakeup#readme",
@@ -24,6 +25,8 @@
 	},
 	"files": [
 		"/*.ts",
+		"/*.tsx",
+		"/*.module.css",
 		"/plugin.json",
 		"/tsconfig.json"
 	],
@@ -41,6 +44,6 @@
 	},
 	"scripts": {
 		"check": "tsc -p . && biome check --error-on-warnings . && node --import ./test/links.mjs node_modules/@earendil-works/pi-roam/dist/pi-roam.js plugin check .",
-		"test": "node --import ./test/links.mjs --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"test/*.test.ts\""
+		"test": "node --import ./test/links.mjs --import @earendil-works/pi-roam/v1/testing/register --test --test-concurrency=2 --test-timeout=120000 --test-force-exit \"test/*.test.ts\""
 	}
 }
