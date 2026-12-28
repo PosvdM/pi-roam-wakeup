@@ -10,12 +10,14 @@ import {
 import { ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { Wake } from "./contract.ts";
+import { serveOutbox } from "./delivery.ts";
 import { wakeup } from "./plugin.ts";
 import { clearSignal, Monitor } from "./signals.ts";
 import { capacity, type Job, Store, serveStore } from "./store.ts";
 
 export default defineFacet((host) => {
 	serveStore(host);
+	serveOutbox(host);
 	thingServer(host, Wake, {
 		implement: ({ caller, self }) => {
 			const store = self.get(Store, {});

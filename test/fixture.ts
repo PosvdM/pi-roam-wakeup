@@ -10,7 +10,12 @@ export async function fixture(t: TestContext) {
 	const dir = await mkdtemp(join(tmpdir(), "pi-roam-wakeup-"));
 	t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
 	for (const file of await readdir(root)) {
-		if (file.endsWith(".ts") || ["README.md", "package.json", "plugin.json"].includes(file))
+		if (
+			file.endsWith(".ts") ||
+			file.endsWith(".tsx") ||
+			file.endsWith(".module.css") ||
+			["README.md", "package.json", "plugin.json"].includes(file)
+		)
 			await copyFile(join(root, file), join(dir, file));
 	}
 	return dir;

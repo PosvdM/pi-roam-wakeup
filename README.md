@@ -1,8 +1,8 @@
-# 会话唤醒
+# 定时发送与会话唤醒
 
-让 [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) 的主代理在约定时间回到原会话继续工作。会话空闲时，提醒会启动新一轮模型调用；主代理还在工作时，会在下一步收到提醒。插件名为 `posvdm.wakeup`。
+在 [Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) 的输入框旁点时钟，给已有对话定时发消息，或预约新任务。插件把正文和发送时间保存在 Roam 服务端，预约时不调用模型。关闭浏览器后仍能发送。不需要安装其他第三方插件。插件名为 `posvdm.wakeup`。
 
-定时提醒可以独立使用。配合 [autopilot](https://github.com/PosvdM/Skills/tree/main/skills/autopilot) 的看门狗，还能在额度告急或监控异常时提醒主代理。插件本身不查询额度、不发送手机通知，不会唤醒休眠的电脑。
+主代理也可以给自己设定时提醒。配合 [autopilot](https://github.com/PosvdM/Skills/tree/bcf7edb5dcbf33e5a8f9693c98deb5b527f74b9b/skills/autopilot) 的看门狗，还能在额度告急或监控异常时收到提醒。人的消息和代理的提醒分开管理。
 
 ## 安装
 
@@ -39,7 +39,7 @@ try {
   dest="$HOME/.config/pi/plugins/pi-roam-wakeup"
   archive=$(mktemp)
   trap 'rm -f "$archive"' EXIT
-  curl -fsSL https://registry.npmjs.org/pi-roam-wakeup/-/pi-roam-wakeup-0.1.1.tgz -o "$archive"
+  curl -fsSL https://registry.npmjs.org/pi-roam-wakeup/-/pi-roam-wakeup-0.2.0.tgz -o "$archive"
   mkdir -p "$HOME/.config/pi/plugins"
   mkdir "$dest"
   tar -xzf "$archive" -C "$dest" --strip-components=1
@@ -48,9 +48,21 @@ try {
 
 ### 确认安装
 
-手动安装后，如果 Roam 已在运行，执行 `pi-roam apply` 加载插件。否则下次启动时自动加载。让主代理用 `api("posvdm__wakeup__tools")` 确认能看到以下五个工具。
+手动安装后，如果 Roam 已在运行，执行 `pi-roam apply` 加载插件。否则下次启动时自动加载。打开对话，确认发送按钮旁边出现时钟。主代理可用 `api("posvdm__wakeup__tools")` 确认以下五个工具可用。
 
-## 使用
+## 定时发送
+
+写好消息后点时钟，选择发送时间。确认后，模型收到的是你本人发送的原文。若 Agent 还在工作，消息排在本轮结束后。预约面向 Agent，即使输入框处于聊天模式，也不会发成给其他人的聊天消息。
+
+- **已有对话**：发给当前主代理或子代理。**新建任务**：确认时先在所选工作区创建空会话，到点再发送第一条消息。模型和目录从工作区默认值开始选，以面板里显示的为准。取消消息不会删除会话。发送时使用该对话当时的模型和目录。
+- **额度重置后**：按当前对话的失败信息预填重置时间，读不到时请手动填写。插件按确认的重置时间加 30 秒发送，不查询剩余额度，也不跟踪重置时间的变化。请留意页面显示的时区和预计发送时间。
+- **待发送**：在任一输入框点时钟，查看自己在这台 Roam 上的定时消息。可编辑、取消或立即发送。仅支持文本，最多 32,768 个字符，不支持附件和 @ 提及。以 `/` 开头的模板和命令按原文发送，不展开也不执行。可预约未来 30 天内的时间，每人最多 32 条，整台 Roam 最多 128 条。
+- **防睡眠**：在 Windows 和 macOS 上，Roam 实例所有者可使用这个选项，默认开启，可逐条关闭。仅防止等待期间自动睡眠，不会唤醒睡着的电脑。合盖、手动睡眠和电池省电策略仍可能中断任务，长时间等待建议接通电源。Linux 上没有此选项。
+- **错过发送时间**：Roam 停机时不能发送。默认在恢复后补发。关闭补发后，超过约定时间 1 分钟的消息会留在列表中等你处理。若已经开始投递，停止重试不能撤回消息。未确认送达时，请先检查对话再重试。
+
+投递时会复查发送权限。会话已归档、对话不可用或没有权限时，插件不发送并清理预约。送达只表示消息已交给 Roam，模型仍可能因额度或网络问题无法回答。启用其他自动续做功能时，双方可能都发送消息。停用或卸载前请先取消不再需要的消息，避免重新启用后补发。
+
+## 主代理提醒
 
 保持 Roam 服务运行。可以直接对主代理说：“用会话唤醒插件，十分钟后回来检查测试结果。”主代理也可以在 `codemode` 中这样创建提醒：
 
