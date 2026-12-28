@@ -92,28 +92,29 @@ function Panel({ where, onClose }: { where: Where; onClose: () => void }) {
 		onClose();
 	};
 	return (
-		<SheetFrame title="定时发送" onClose={onClose}>
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: 只隔离输入框和“更多”菜单的事件，操作由子控件处理。 */}
-			{/* biome-ignore lint/a11y/useKeyWithClickEvents: 容器不执行操作。 */}
-			<div
-				className={styles.popup}
-				data-wakeup-panel=""
-				onClick={(event) => event.stopPropagation()}
-				onMouseDown={(event) => event.stopPropagation()}
-			>
-				{hold.kind === "ready" ? (
-					<Mailbox box={hold.held} where={where} draft={draft?.text} saved={saved} />
-				) : (
-					<p>
-						{hold.kind === "loading"
-							? "正在读取待发送消息…"
-							: hold.kind === "failed"
-								? hold.error
-								: "无法读取待发送消息"}
-					</p>
-				)}
-			</div>
-		</SheetFrame>
+		// biome-ignore lint/a11y/noStaticElementInteractions: React 弹层事件仍向输入框冒泡，须在标题栏和正文的共同外层拦截。
+		// biome-ignore lint/a11y/useKeyWithClickEvents: 容器不执行操作。
+		<span
+			style={{ display: "contents" }}
+			onClick={(event) => event.stopPropagation()}
+			onMouseDown={(event) => event.stopPropagation()}
+		>
+			<SheetFrame title="定时发送" onClose={onClose}>
+				<div className={styles.popup} data-wakeup-panel="">
+					{hold.kind === "ready" ? (
+						<Mailbox box={hold.held} where={where} draft={draft?.text} saved={saved} />
+					) : (
+						<p>
+							{hold.kind === "loading"
+								? "正在读取待发送消息…"
+								: hold.kind === "failed"
+									? hold.error
+									: "无法读取待发送消息"}
+						</p>
+					)}
+				</div>
+			</SheetFrame>
+		</span>
 	);
 }
 
