@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "posvdm.wakeup",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"title": "定时发送与会话唤醒",
-	"description": "定时发送消息或启动新任务。主代理可设置提醒，到时间唤醒会话。",
+	"description": "定时发送消息或安排新对话。主代理可设置提醒，到时间唤醒会话。",
 	"requires": ["pi.harness", "pi.sessions", "pi.transcript", "pi.providers"]
 }

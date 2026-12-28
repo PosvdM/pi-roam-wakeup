@@ -1,9 +1,59 @@
-import { agentTool, defineFacet, obj, withTicks } from "@earendil-works/pi-roam/v1";
-import { chord } from "@earendil-works/pi-roam/v1/worker";
-import { answered, defineTool, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+	agentTool,
+	allow,
+	constant,
+	defineFacet,
+	deny,
+	type FacetHost,
+	forbidden,
+	obj,
+	type PiRoamPrincipal,
+	until,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { conversationId, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import { chord, LiveDoc } from "@earendil-works/pi-roam/v1/worker";
+import { answered, defineTool, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Cancel, Create, Entry, List, Result, Update, Wake } from "./contract.ts";
+import { wakeup } from "./plugin.ts";
+import { Resume, resumed } from "./resume.ts";
 
-export default defineFacet((_host, self) => {
+function serveResume(host: FacetHost<PiRoamPrincipal>) {
+	host.serve(
+		Resume,
+		(_params, _principal, _admitted, self) => {
+			const harness = self.registry(SessionHarness);
+			return {
+				note: async ({ conversation }, ctx) => {
+					// 会话进程可能刚启动，等它准备好。
+					const open = (await until(harness, (value) => value !== undefined, ctx))!;
+					await open.ready(ctx);
+					const chat = await open.durable.conversation(conversationId(conversation), ctx);
+					if (!chat || open.closing) throw forbidden("对话已不可用");
+					const author = { kind: "plugin", plugin: wakeup.name, name: "定时发送" } as const;
+					const { content, entry } = inputDraft(author, resumed, []);
+					const message = { role: "user", content, timestamp: Date.now() } as const;
+					await chat.commit(async (tx) => {
+						const { run, runFailure } = await tx.doc(LiveDoc, chat.id);
+						// 等待期间已经有人接着用这个对话，或者按了停止，就不用再解释。
+						if (run || runFailure?.reason !== "model_error") return;
+						// 同一次中断只解释一次，不管是重试还是换了一条消息。
+						const requestId = `${wakeup.id("resumed")}:${runFailure.taskId}`;
+						await chat.admit(tx, { type: "write", requestId, entry: { ...entry, model: [message] } });
+					}, ctx);
+					return null;
+				},
+			};
+		},
+		{
+			admit: (_params, principal) =>
+				constant(principal.kind === "server" ? allow({}) : deny("只供服务端投递定时消息")),
+		},
+	);
+}
+
+export default defineFacet((host, self) => {
+	serveResume(host);
 	thingHarness(self, Wake, (things) => {
 		const use = withTicks(things.at(-1)?.ref, "use");
 		if (!use) return {};

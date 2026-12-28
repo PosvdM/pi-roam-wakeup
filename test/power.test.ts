@@ -94,7 +94,14 @@ it("用户消息和代理提醒共用一个请求，改期、取消、重载和�
 			const mail = await ctx.get(MailStore, {});
 			const person = await (await ctx.get(Things, {})).owner({}, ctx);
 			const msg = await mail.create(
-				{ person, session, conversation: ROOT_MAIN, text: "预约", at, awake: true, catchUp: true },
+				{
+					person,
+					to: { kind: "chat", session, conversation: ROOT_MAIN },
+					parts: ["预约"],
+					at,
+					awake: true,
+					catchUp: true,
+				},
 				ctx,
 			);
 			await check("申请");

@@ -1,45 +1,58 @@
-import { grace, horizon } from "./outbox.ts";
+import type { JsonValue } from "@earendil-works/pi-roam/v1";
+import type { Message } from "./outbox.ts";
 
-// Roam 的长粘贴与引用可展开为文本。附件和提及要由会话解析，不能只发送标签。
-type Chip = { readonly id: string; readonly label: string; readonly kind?: string; readonly text?: string };
-export function readDraft(parts: readonly (string | Chip)[]) {
+type Part = Message["parts"][number];
+type Mention = Exclude<Part, string>;
+/** 输入框里的一段：文字，或者提及、长粘贴、引用和正在上传的附件。 */
+export type Segment =
+	| string
+	| {
+			readonly id: string;
+			readonly label: string;
+			readonly kind?: string;
+			readonly text?: string;
+			readonly type?: Mention["type"];
+			readonly subject?: JsonValue;
+	  };
+
+/**
+ * 读出输入框的内容，规则与 Roam 发送时一致：长粘贴还原成文字，引用写成 Markdown 引用。
+ * `unfinished` 表示还有附件没传好。
+ */
+export function readDraft(value: readonly Segment[]) {
+	const parts: Part[] = [];
 	let text = "";
-	let length = 0;
 	let afterQuote = false;
-	for (const part of parts) {
-		length += typeof part === "string" ? part.length : 1;
-		if (typeof part === "string") {
-			text += afterQuote ? part.trimStart() : part;
-			afterQuote &&= !part.trim();
-		} else if (part.kind === "paste" && typeof part.text === "string") {
-			text += part.text;
-			afterQuote = false;
-		} else if (part.kind === "quote" && typeof part.text === "string") {
-			text = text.trimEnd();
-			if (text) text += "\n\n";
-			text += `${part.text
-				.trim()
-				.split("\n")
-				.map((line) => (line ? `> ${line}` : ">"))
-				.join("\n")}\n\n`;
+	let unfinished = false;
+	for (const segment of value) {
+		if (typeof segment === "string") {
+			text += afterQuote ? segment.trimStart() : segment;
+			afterQuote &&= !segment.trim();
+		} else if (segment.kind === "quote") {
+			const before = text.trimEnd();
+			const quote = (segment.text ?? "").trim().split("\n");
+			text = `${before}${before || parts.length ? "\n\n" : ""}${quote.map((line) => (line ? `> ${line}` : ">")).join("\n")}\n\n`;
 			afterQuote = true;
-		} else return undefined;
+		} else if (segment.kind === "paste") {
+			text += segment.text ?? "";
+			afterQuote = false;
+		} else if (segment.kind === "mention" && segment.type) {
+			if (text) parts.push(text);
+			text = "";
+			parts.push({ kind: "mention", type: segment.type, subject: segment.subject, label: segment.label });
+			afterQuote = false;
+		} else unfinished = true;
 	}
-	return { text, length };
+	if (text) parts.push(text);
+	return { parts, unfinished };
 }
 
-/** 浏览器所在时区的本地时间，保留秒，避免编辑正文时把重置后的 30 秒抹掉。 */
-export function localTime(at: number) {
-	return new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+/** 存下来的内容放回输入框。 */
+export function writeDraft(parts: readonly Part[]) {
+	return parts.map((part) =>
+		typeof part === "string" ? part : { ...part, id: crypto.randomUUID(), subject: part.subject as JsonValue },
+	);
 }
-export function parseTime(value: string, reset: boolean) {
-	const date = Date.parse(value);
-	if (!Number.isFinite(date) || localTime(date) !== (value.length === 16 ? `${value}:00` : value)) return Number.NaN;
-	return date + (reset ? 30_000 : 0);
-}
-export function timeError(at: number, now: number) {
-	if (!Number.isFinite(at)) return "请选择有效的日期和时间";
-	if (at <= now || at - now > horizon) return "请选择未来 30 天内的时间";
-	return undefined;
-}
-export const missedMinutes = grace / 60_000;
+/** 编辑器里的长度，一个提及或附件算一个字符。 */
+export const draftLength = (value: readonly Segment[]) =>
+	value.reduce((sum, segment) => sum + (typeof segment === "string" ? segment.length : 1), 0);

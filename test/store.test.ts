@@ -8,33 +8,26 @@ import {
 	arr,
 	bool,
 	BACKGROUND_CONTEXT as context,
-	createHost,
 	defineFacet,
 	evolveTable,
-	type Facet,
-	type Host,
 	int,
 	method,
 	obj,
 	oneOf,
-	openStore,
-	type PiRoamPrincipal,
 	query,
-	Server,
 	SessionId,
 	type Static,
-	sqliteBackend,
 	str,
 	uuidv7,
 	viewer,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { kindServer } from "@earendil-works/pi-roam/v1/testing";
 import { messages, Wake } from "../contract.ts";
 import { wakeup } from "../plugin.ts";
 import server from "../server.ts";
 import { due, reason, Store, serveStore } from "../store.ts";
+import { openDatabase } from "./fixture.ts";
 
 // 0.2.0 的定义，与当前代码分开写，用来发现误改已发布的版本。
 const columns = {
@@ -114,24 +107,6 @@ const Version2 = OldWake.evolve((e) =>
 		.result("list", obj({ entries: arr(Timer) })),
 );
 
-/** 用 `facet` 打开 `path` 的数据库，运行 `work` 后关闭。 */
-async function on<T>(path: string, facet: Facet<PiRoamPrincipal>, work: (host: Host<PiRoamPrincipal>) => Promise<T>) {
-	const store = await openStore(sqliteBackend(await openNodeSqliteDatabase(path)), context);
-	const host = createHost<PiRoamPrincipal>({
-		address: Server(),
-		principal: { kind: "server" },
-		principalKey: callerKey,
-		store,
-		onError: (error) => assert.fail(error.kind),
-	});
-	try {
-		await host.load([{ name: wakeup.name, facet }], context);
-		return await work(host);
-	} finally {
-		await host.close(context);
-		await store.close(context);
-	}
-}
 const soon = (minutes = 10) => new Date(Date.now() + minutes * 60_000).toISOString();
 
 it("打开 0.2.0 的数据库后只处理 timer，旧监控登记原样保留且不占名额", async (t) => {
@@ -159,10 +134,10 @@ it("打开 0.2.0 的数据库后只处理 timer，旧监控登记原样保留且
 		...Array.from({ length: 21 }, (_, i) => row("report", `报告 ${i}`)),
 		...Array.from({ length: 256 }, (_, i) => row("quota", "额度", "", `other-${i}` as SessionId)),
 	];
-	await on(path, oldFacet, async (host) => {
+	await openDatabase(path, oldFacet, async (host) => {
 		await (await host.get(OldStore, {}, context)).put([...watched, waiting, sending], context);
 	});
-	await on(path, defineFacet(serveStore), async (host) => {
+	await openDatabase(path, defineFacet(serveStore), async (host) => {
 		const store = await host.get(Store, {}, context);
 		const jobs = async () => (await store.rows.all.page({}, 256, context)).items;
 		const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
@@ -204,7 +179,9 @@ it("打开 0.2.0 的数据库后只处理 timer，旧监控登记原样保留且
 			/唤醒队列已满/,
 		);
 	});
-	const kept = await on(path, migratedFacet, async (host) => (await host.get(AllRows, {}, context)).read({}, context));
+	const kept = await openDatabase(path, migratedFacet, async (host) =>
+		(await host.get(AllRows, {}, context)).read({}, context),
+	);
 	const sorted = (rows: readonly OldRow[]) => rows.toSorted((a, b) => a.id.localeCompare(b.id));
 	assert.deepEqual(sorted(kept.filter((item) => item.kind !== "timer")), sorted(watched));
 });
