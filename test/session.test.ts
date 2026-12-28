@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
@@ -20,7 +18,6 @@ import {
 	testModelProvider,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { pathOf } from "../signals.ts";
 import { Store } from "../store.ts";
 import { fixture } from "./fixture.ts";
 
@@ -39,7 +36,7 @@ it("空闲会话重启后按改期时间醒来，不重复投递或误发已取�
 			{
 				workspace: pi,
 				by,
-				script: [callAnswer("codemode", { code }), "waiting", "awake", "quota alert", "watch failure", "duplicate"],
+				script: [callAnswer("codemode", { code }), "waiting", "awake", "again", "duplicate"],
 			},
 			context,
 		);
@@ -92,13 +89,10 @@ it("空闲会话重启后按改期时间醒来，不重复投递或误发已取�
 		assert.ok(Date.parse(entries[0]!.at) < Date.now() + 20000);
 		const other = await create();
 		assert.equal((await list(other)).entries.length, 0);
-		const add = (session: SessionId, kind: "quota" | "report" | "timer", label: string) =>
+		const add = (session: SessionId, label: string, delay = 60000) =>
 			t.host.root(
 				async (ctx) =>
-					(await ctx.get(Store, {})).add(
-						{ session, kind, label, at: new Date(Date.now() + 60000).toISOString() },
-						ctx,
-					),
+					(await ctx.get(Store, {})).add({ session, label, at: new Date(Date.now() + delay).toISOString() }, ctx),
 				context,
 			);
 		const wrong = await t.host.root(
@@ -106,15 +100,15 @@ it("空闲会话重启后按改期时间醒来，不重复投递或误发已取�
 			context,
 		);
 		assert.equal(wrong.status, "missing");
-		const concurrent = await Promise.allSettled([add(other, "timer", "归档丢弃"), add(other, "timer", "归档丢弃")]);
+		const concurrent = await Promise.allSettled([add(other, "归档丢弃"), add(other, "归档丢弃")]);
 		assert.equal(concurrent.filter((r) => r.status === "fulfilled").length, 1);
 		assert.equal((await list(other)).entries.length, 1);
-		const race = await add(other, "timer", "并发改期");
+		const race = await add(other, "并发改期");
 		await t.host.root(async (ctx) => {
 			const store = await ctx.get(Store, {});
 			const key = { session: other, id: race.id };
 			const changed = await store.update({ ...key, at: new Date(Date.now() + 120000).toISOString() }, ctx);
-			const claim = (at: string) => store.claim({ ...key, at: Date.parse(at), reason: "test" }, ctx);
+			const claim = (at: string) => store.claim({ ...key, at: Date.parse(at) }, ctx);
 			assert.equal(await claim(race.at), false);
 			assert.equal(await claim(changed.at), true);
 			assert.equal((await store.remove(key, ctx)).status, "inflight");
@@ -150,21 +144,13 @@ it("空闲会话重启后按改期时间醒来，不重复投递或误发已取�
 			const author = (await answers()).answers[1]!.author!;
 			await control.send({ text: "retry", author, requestId: entries[0]!.id, whenBusy: "steer" }, ctx);
 		}, context);
-		const send = async (kind: "report" | "quota", message: string) => {
-			const job = await add(session, kind, "看门狗");
-			const path = pathOf(job.id);
-			await mkdir(dirname(path), { recursive: true });
-			await writeFile(path, message, { flag: "wx" });
-			await drained();
-		};
-		await send("quota", "quota");
-		await waitFor("quota alert");
-		await send("report", "error");
-		await waitFor("watch failure");
-		await send("report", "done");
+		// 再投递一条提醒，确认重复的 send 没有多占一轮回答。
+		await add(session, "再次提醒", 1000);
+		await drained();
+		await waitFor("again");
 		assert.deepEqual(
 			(await answers()).answers.map((a) => a.text),
-			["waiting", "awake", "quota alert", "watch failure"],
+			["waiting", "awake", "again"],
 		);
 		assert.deepEqual(t.errors, []);
 	} finally {

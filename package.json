@@ -1,7 +1,7 @@
 {
 	"name": "pi-roam-wakeup",
 	"version": "0.2.0",
-	"description": "Pi Roam 插件：定时发送消息、启动新任务、唤醒会话，接收自动驾驶的额度预警和看门狗故障提醒",
+	"description": "Pi Roam 插件：定时发送消息、启动新任务，主代理可设置提醒唤醒会话",
 	"keywords": [
 		"pi-roam",
 		"pi",

@@ -12,8 +12,10 @@ import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { Wake } from "./contract.ts";
 import { serveOutbox } from "./delivery.ts";
 import { wakeup } from "./plugin.ts";
-import { clearSignal, Monitor } from "./signals.ts";
-import { capacity, type Job, Store, serveStore } from "./store.ts";
+import { capacity, type Job, reason, Store, serveStore } from "./store.ts";
+
+/** 版本 2 的返回值在版本 1 的范围内，原样返回。 */
+const same = <T>(result: T) => result;
 
 export default defineFacet((host) => {
 	serveStore(host);
@@ -26,17 +28,21 @@ export default defineFacet((host) => {
 				return caller.session;
 			};
 			return {
-				create: (args, ctx) => store.add({ ...args, kind: "timer", session: session() }, ctx),
-				watch: (args, ctx) => store.add({ ...args, at: "", session: session() }, ctx),
+				create: (args, ctx) => store.add({ ...args, session: session() }, ctx),
 				update: (args, ctx) => store.update({ ...args, session: session() }, ctx),
 				list: (_, ctx) => store.list({ session: session() }, ctx),
-				cancel: async ({ id }, ctx) => {
-					const result = await store.remove({ id, session: session() }, ctx);
-					if (result.status !== "missing")
-						await clearSignal(id).catch((err) => reportError("清理监控信号", err, ctx));
-					return result;
-				},
+				cancel: ({ id }, ctx) => store.remove({ id, session: session() }, ctx),
 			};
+		},
+		accepts: {
+			1: {
+				methods: {
+					watch: "refuse",
+					create: { result: same },
+					update: { result: same },
+					list: { result: same },
+				},
+			},
 		},
 	});
 	contribute(host, wakeup.id("scheduler"), (self) => {
@@ -44,22 +50,16 @@ export default defineFacet((host) => {
 		const store = self.get(Store, {});
 		const things = self.get(Things, {});
 		const jobs = self.liveQuery(store.rows.all, {}, { first: capacity });
-		const monitor = new Monitor();
 		const busy = new Set<string>();
 		const retry = new Map<string, number>();
-		const drop = async ({ session, id, kind }: Job, ctx: Context) => {
-			await store.remove({ session, id }, ctx);
-			if (kind !== "timer") await clearSignal(id).catch((err) => reportError("清理监控信号", err, ctx));
-		};
 		const check = async (job: Job, ctx: Context) => {
 			const { id, session, at, label, kind } = job;
+			const drop = () => store.remove({ session, id }, ctx);
 			const status = async () => (await things.archivedOf({ workspaces: [session] }, ctx))[0];
-			if ((await status())?.archived !== false) return drop(job, ctx);
-			const reason = job.reason || (await monitor.check(job, Date.now()));
-			if (!reason) return;
-			if (reason === "done") return drop(job, ctx);
-			if (!(await store.claim({ session, id, at, reason }, ctx))) return;
-			if ((await status())?.archived !== false) return drop(job, ctx);
+			if ((await status())?.archived !== false) return drop();
+			if (!job.reason && Date.now() < at) return;
+			if (!(await store.claim({ session, id, at }, ctx))) return;
+			if ((await status())?.archived !== false) return drop();
 			await runtime.value.host.root(async (root) => {
 				const control = await root.get(SessionControl, { session });
 				await control.send(
@@ -72,7 +72,7 @@ export default defineFacet((host) => {
 					root,
 				);
 			}, ctx);
-			await drop(job, ctx);
+			await drop();
 		};
 		// 每个登记最多一个在途投递；不同会话不互相等待。退出或重载时中止在途请求。
 		self.open(
@@ -80,7 +80,6 @@ export default defineFacet((host) => {
 				const tick = () => {
 					if (context.abortSignal?.aborted) return;
 					const entries = jobs.value?.rows ?? [];
-					monitor.tick(Date.now(), entries);
 					for (const id of retry.keys()) if (!entries.some((j) => j.id === id)) retry.delete(id);
 					for (const job of entries) {
 						const { id } = job;

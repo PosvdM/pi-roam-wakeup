@@ -48,7 +48,8 @@ it("Roam 主代理异步接收请示和交付，向原子代理返工并核实�
 				name: "主代理",
 				script: [
 					code(
-						`return await tools.pi__subagents__tools__spawn({name:'review',task:'你是子代理。验证请示。',model:{provider:'${child}',model:'faux-thinking',thinking:'high'},tools:[]})`,
+						// Roam 1.12 起，空工具列表也会禁用子代理发消息所需的 codemode。
+						`return await tools.pi__subagents__tools__spawn({name:'review',task:'你是子代理。验证请示。',model:{provider:'${child}',model:'faux-thinking',thinking:'high'},tools:['codemode']})`,
 					),
 					"waiting",
 					"question",

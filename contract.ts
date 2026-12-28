@@ -7,29 +7,25 @@ export { messages } from "./messages.ts";
 const id = str({ min: 36, max: 36 });
 const label = str({ min: 1, max: 120 });
 const at = str({ min: 17, max: 35 });
+const status = oneOf("pending", "sending");
 export const Create = obj({ label, at });
-export const Watch = obj({ label, kind: oneOf("quota", "report") });
 export const Update = obj({ id, at });
 export const Cancel = obj({ id });
-export const Entry = obj({
-	id,
-	label,
-	kind: oneOf("timer", "quota", "report"),
-	at: str(),
-	status: oneOf("pending", "sending"),
-});
+export const Entry = obj({ id, label, kind: oneOf("timer"), at: str(), status });
 export const Result = obj({ status: oneOf("cancelled", "missing", "inflight") });
 export const List = obj({ entries: arr(Entry) });
 
-export const Wake = wakeup.thing("tools", {
+// 版本 1 随 0.1.0 至 0.2.0 发布，是接口历史的起点，不能修改。
+const EntryV1 = obj({ id, label, kind: oneOf("timer", "quota", "report"), at: str(), status });
+const WakeV1 = wakeup.thing("tools", {
 	version: 1,
 	seed: { name: "会话唤醒", input: {} },
 	methods: {
-		create: method(Create, Entry),
-		watch: method(Watch, Entry),
-		update: method(Update, Entry),
+		create: method(Create, EntryV1),
+		watch: method(obj({ label, kind: oneOf("quota", "report") }), EntryV1),
+		update: method(Update, EntryV1),
 		cancel: method(Cancel, Result),
-		list: method(obj({}), List),
+		list: method(obj({}), obj({ entries: arr(EntryV1) })),
 	},
 	ticks: {
 		use: {
@@ -40,3 +36,8 @@ export const Wake = wakeup.thing("tools", {
 		},
 	},
 });
+
+/** 版本 2：只有定时提醒，没有 `watch`。 */
+export const Wake = WakeV1.evolve((e) =>
+	e.removeMethod("watch").result("create", Entry).result("update", Entry).result("list", List),
+);

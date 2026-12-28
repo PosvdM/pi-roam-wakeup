@@ -3,6 +3,6 @@
 	"name": "posvdm.wakeup",
 	"version": "0.2.0",
 	"title": "定时发送与会话唤醒",
-	"description": "定时发送消息或启动新任务。主代理可设置提醒、接收自动驾驶的额度预警和看门狗故障。",
+	"description": "定时发送消息或启动新任务。主代理可设置提醒，到时间唤醒会话。",
 	"requires": ["pi.harness", "pi.sessions", "pi.transcript", "pi.providers"]
 }
