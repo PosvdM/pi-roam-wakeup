@@ -194,6 +194,8 @@ it("附件和新对话的设置重启后都在，只能改内容和设置，不�
 		const elsewhere = { ...chat, session: "two" as SessionId };
 		await assert.rejects(store.edit({ ...plan(), ...keyOf(note), to: elsewhere }, context), /别的对话/);
 		await assert.rejects(store.edit({ ...plan(), ...keyOf(note), to: fresh }, context), /别的对话/);
+		const other = { ...fresh, workspace: "other" as WorkspaceId };
+		await assert.rejects(store.edit({ ...plan(), ...keyOf(start), to: other }, context), /别的对话/);
 		// 换成临时目录，附件也去掉。
 		const { location: _, ...scratch } = fresh;
 		await store.edit({ ...plan(), ...keyOf(start), to: scratch, parts: ["新内容"] }, context);

@@ -35,6 +35,7 @@ import {
 import { type Chat, type Message, Outbox } from "./outbox.ts";
 import { resetTime } from "./quota.ts";
 import { Resume } from "./resume.ts";
+import { comparePresets } from "./time.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
 type Person = Extract<PiRoamPrincipal, { kind: "person" }>;
@@ -114,15 +115,9 @@ async function deliver(
 		const found = await host.root((root) => look(mail, person, root), ctx);
 		if (!found) return false;
 		const { session, conversation } = mail;
-		if (found.interrupted)
-			await host.root(
-				async (root) =>
-					(await root.get(Resume, { session })).note(
-						{ conversation, requestId: `posvdm.wakeup:${mail.id}:resumed` },
-						root,
-					),
-				ctx,
-			);
+		// 说明只是辅助。两次都没发成，最后一次就只发用户的消息。
+		if (found.interrupted && mail.failures < 2)
+			await host.root(async (root) => (await root.get(Resume, { session })).note({ conversation }, root), ctx);
 	}
 	const letter = target;
 	await host.root((root) => submit(letter, root), ctx, { principal: person });
@@ -169,7 +164,8 @@ export function serveOutbox(host: FacetHost<PiRoamPrincipal>, supported: boolean
 					rows.map(visible).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) as (Message & JsonValue)[],
 			),
 			sent: self.derive([sent], ([{ rows }]) => rows.map(({ person: _, ...row }) => row)),
-			presets: self.derive([presets], ([{ rows }]) => rows[0]?.items ?? [...defaultPresets]),
+			// 排好再给页面。没选过时间就用第一个，显示和发送要取到同一个。
+			presets: self.derive([presets], ([{ rows }]) => [...(rows[0]?.items ?? defaultPresets)].sort(comparePresets)),
 			canKeepAwake: self.derive([canKeepAwake], ([available]) => available),
 			create: async (args, ctx) => {
 				const { to } = args;
@@ -202,7 +198,7 @@ export function scheduleMail(self: StoreSelf<PiRoamPrincipal>, delivered: () => 
 	const store = self.get(MailStore, {});
 	const things = self.get(Things, {});
 	const all = self.liveQuery(store.rows.all, {}, { first: limit });
-	const sent = self.liveQuery(store.sent.all, {}, { first: limit });
+	const sent = self.liveQuery(store.sent.all, {}, { first: limit * recent });
 	const busy = new Set<string>();
 	self.open(
 		async (context) => {

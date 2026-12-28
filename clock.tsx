@@ -29,7 +29,6 @@ import { Attach, type Chip, clearDraft, putFirst, useAttach } from "./editor.tsx
 import { Carried } from "./new-chat.tsx";
 import { type Chat, type Message, said } from "./outbox.ts";
 import {
-	comparePresets,
 	type Fields,
 	parseFields,
 	presetAt,
@@ -80,7 +79,7 @@ function Carry({ workspace }: { readonly workspace: WorkspaceId }) {
 	const page = usePage(workspace);
 	const links = useLinks();
 	const actions = Composer.useActions<Chip>();
-	const [, setCarried] = usePageSlot(Carried);
+	const [, setCarried] = usePageSlot(Carried, workspace);
 	if (!page) return null;
 	const go = () => {
 		const draft = actions.getValue();
@@ -103,6 +102,7 @@ function Clock(target: Target) {
 	const popup = usePopup();
 	const actions = Composer.useActions<Chip>();
 	const button = useRef<HTMLSpanElement>(null);
+	const menu = useRef<HTMLDivElement>(null);
 	const close = () => {
 		popup.onOpenChange(false);
 		// 手机上时钟可能在「更多」里，点一下它所在的那一行，「更多」就会收起。
@@ -125,11 +125,14 @@ function Clock(target: Target) {
 				<Popover.Portal>
 					<Popover.Positioner align="end" side="top" sideOffset={4}>
 						<Popover.Popup
+							ref={menu}
 							aria-label="定时发送"
 							className={styles.menu}
 							data-wakeup-menu=""
-							// 触屏上把焦点留在输入框，键盘不会收起来又弹出去。
-							initialFocus={() => (isTouch() ? false : undefined)}
+							// 焦点要离开输入框，否则按 Esc 会停掉正在工作的 Agent，按回车会马上发送。
+							// 鼠标点开时放在整个菜单上，第一项不会多一圈框，像是已经选中。
+							// 触屏上留着不动，键盘不会收起来又弹出去。
+							initialFocus={(how) => !isTouch() && (how === "keyboard" || menu.current)}
 							finalFocus={() => {
 								if (!isTouch()) actions.focus({ at: "caret" });
 								return false;
@@ -167,15 +170,16 @@ function Choices({ box, target, close }: MenuProps & { readonly box: Box<typeof 
 	const [issue, setIssue] = useState<string>();
 	const { entries, presets, canKeepAwake } = box.data;
 	const schedule = async (at: number) => {
-		const { parts, unfinished } = readDraft(actions.getValue());
+		const draft = actions.getValue();
+		const { parts, unfinished } = readDraft(draft);
 		const bad = unfinished ? "附件还没传好，传完再选时间" : timeError(at, Date.now());
 		setIssue(bad);
 		if (bad) return;
 		const plan = { to: { kind: "chat", ...target }, parts, at, awake: canKeepAwake, catchUp: true } as const;
 		const result = await action.run((ctx) => box.plain.create(plan, ctx));
 		if (result.kind !== "done") return;
-		// 等待时又写了别的，就不清空。
-		if (JSON.stringify(readDraft(actions.getValue()).parts) === JSON.stringify(parts)) clearDraft(actions);
+		// 等待时又写了别的，或者加了附件，就不清空。
+		if (JSON.stringify(actions.getValue()) === JSON.stringify(draft)) clearDraft(actions);
 		close();
 	};
 	const item = (key: string, label: string, hint: ReactNode, onClick: () => void) => (
@@ -190,13 +194,11 @@ function Choices({ box, target, close }: MenuProps & { readonly box: Box<typeof 
 	return (
 		<>
 			<p className={styles.hint}>{empty ? "先写好消息，再选时间" : "定时发送"}</p>
-			{[...presets]
-				.sort(comparePresets)
-				.map((preset) =>
-					item(presetKey(preset), presetName(preset), presetHint(preset, now), () =>
-						schedule(presetAt(preset, Date.now())),
-					),
-				)}
+			{presets.map((preset) =>
+				item(presetKey(preset), presetName(preset), presetHint(preset, now), () =>
+					schedule(presetAt(preset, Date.now())),
+				),
+			)}
 			{reset !== undefined &&
 				reset > now &&
 				item("reset", "额度重置后", resetHint(reset, now), () => schedule(reset))}

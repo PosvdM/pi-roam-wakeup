@@ -30,9 +30,10 @@ export const keyOf = ({ id, revision }: Message) => ({ id, revision });
 export const isStuck = ({ status }: Message) => status === "expired" || status === "failed";
 /** 正常等待时没有说明。 */
 export function stateOf({ status, at, to, problem }: Message, now: number) {
+	const failed = to.kind === "new" ? "没有发出去" : "没有确认送达";
 	if (status === "expired") return "错过了，没有发送";
-	if (status === "failed") return to.kind === "new" ? "没有发出去" : "没有确认送达";
-	if (status === "sending" && problem) return "没有发出去，稍后重试";
+	if (status === "failed") return failed;
+	if (status === "sending" && problem) return `${failed}，稍后重试`;
 	return status === "sending" || at <= now ? "正在发送" : undefined;
 }
 
@@ -50,6 +51,10 @@ export function usePi(): WorkspaceId | undefined {
 	const hold = useWorkspace(PI_WORKSPACE, INFO);
 	const info = hold.kind === "ready" ? hold.held.data.info : undefined;
 	return info?.present ? info.workspace : undefined;
+}
+export function PlaceName({ workspace }: { readonly workspace: WorkspaceId }) {
+	const place = useWorkspace(workspace, INFO);
+	return place.kind === "ready" ? place.held.data.info.name : null;
 }
 /** 从 `workspace` 看到的「定时任务」页面，看不到就没有。 */
 export function usePage(workspace: WorkspaceId) {

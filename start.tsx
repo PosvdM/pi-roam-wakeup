@@ -55,7 +55,7 @@ export function useStart(workspace: WorkspaceId, choice: Choice, change: (choice
 	);
 	const shared = saved ? saved.shared : defaults?.shared === false ? false : undefined;
 	const start: Start | undefined =
-		model && nearest.kind !== "loading"
+		model && (saved || nearest.kind !== "loading")
 			? {
 					kind: "new",
 					workspace,

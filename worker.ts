@@ -24,7 +24,7 @@ function serveResume(host: FacetHost<PiRoamPrincipal>) {
 		(_params, _principal, _admitted, self) => {
 			const harness = self.registry(SessionHarness);
 			return {
-				note: async ({ conversation, requestId }, ctx) => {
+				note: async ({ conversation }, ctx) => {
 					// 会话进程可能刚启动，等它准备好。
 					const open = (await until(harness, (value) => value !== undefined, ctx))!;
 					await open.ready(ctx);
@@ -34,8 +34,11 @@ function serveResume(host: FacetHost<PiRoamPrincipal>) {
 					const { content, entry } = inputDraft(author, resumed, []);
 					const message = { role: "user", content, timestamp: Date.now() } as const;
 					await chat.commit(async (tx) => {
-						// 等待期间已经有人接着用这个对话，就不用再解释。
-						if ((await tx.doc(LiveDoc, chat.id)).run) return;
+						const { run, runFailure } = await tx.doc(LiveDoc, chat.id);
+						// 等待期间已经有人接着用这个对话，或者按了停止，就不用再解释。
+						if (run || runFailure?.reason !== "model_error") return;
+						// 同一次中断只解释一次，不管是重试还是换了一条消息。
+						const requestId = `${wakeup.id("resumed")}:${runFailure.taskId}`;
 						await chat.admit(tx, { type: "write", requestId, entry: { ...entry, model: [message] } });
 					}, ctx);
 					return null;

@@ -45,7 +45,7 @@ export async function fixture(t: TestContext) {
 export const failure = (text: string) => `!error ${text}`;
 /**
  * Roam 的测试模型只会正常回答。复制一份，让它也能报错，目录交给 `testServer` 的 `shipped`。
- * 它按回答过几次来选脚本，报错不算，所以改成按本人发过几条消息来选。
+ * 它按回答过几次来选脚本，报错不算，所以改成按本人的消息和工具结果一共有几条来选。
  */
 export async function failingModel(t: TestContext) {
 	const dir = await temporary(t);
@@ -61,7 +61,7 @@ export async function failingModel(t: TestContext) {
 	change(start, `${start}\tif (answer.startsWith("!error ")) ${fail}\n`);
 	change(
 		'filter(({ role }) => role === "assistant").length',
-		"filter((message) => JSON.stringify(message).includes('kind=\\\\\"person')).length - 1",
+		"filter((message) => message.role === 'toolResult' || JSON.stringify(message).includes('kind=\\\\\"person')).length - 1",
 	);
 	await writeFile(file, code);
 	return dir;

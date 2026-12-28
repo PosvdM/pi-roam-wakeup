@@ -23,6 +23,7 @@ import {
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	callAnswer,
 	owner,
 	person,
 	TEST_MODEL_PROVIDER,
@@ -34,6 +35,7 @@ import {
 import { defaultPresets, MailStore } from "../mail-store.ts";
 import { type Message, Outbox } from "../outbox.ts";
 import { Resume, resumed } from "../resume.ts";
+import { presetName } from "../time.ts";
 import { failingModel, failure, fixture } from "./fixture.ts";
 
 /** 谁说了什么，以及内容已经交给模型的附件。 */
@@ -172,6 +174,14 @@ it("只有本人能管理定时消息，重启后模型收到本人原文，编�
 			const updated = await box.edit(change, ctx);
 			await assert.rejects(box.cancel(keyOf(b), ctx));
 			await box.addPreset({ kind: "clock", time: "08:00" }, ctx);
+			await box.addPreset({ kind: "after", minutes: 10 }, ctx);
+			// 页面没选过时间就用第一个，所以给出去之前就排好。
+			assert.deepEqual((await until(box.presets, () => true, ctx)).map(presetName), [
+				"10 分钟后",
+				"30 分钟后",
+				"1 小时后",
+				"08:00",
+			]);
 			return updated;
 		});
 		const guest = await person(roam.t, { name: "访客" }, context);
@@ -303,9 +313,11 @@ it("到点才新建对话，用安排时选的模型和目录，附件的内容�
 		assert.equal((await roam.sessions()).length, 2);
 	}));
 
-it("额度用完后定的消息，恢复时先补一句说明，和原文一起交给模型。没到重置时间或已经继续就不补", (test) => {
-	const limit = (seconds: number) => failure(`You have hit your usage limit. {"resets_in_seconds":${seconds}}`);
-	return roam(test, [limit(1), limit(3000), "接着做", "好"], async (roam) => {
+/** 额度用完的报错，`seconds` 秒后重置。 */
+const limit = (seconds: number) => failure(`You have hit your usage limit. {"resets_in_seconds":${seconds}}`);
+
+it("额度用完后定的消息，恢复时先补一句说明，和原文一起交给模型。没到重置时间或已经继续就不补", (test) =>
+	roam(test, [limit(1), limit(3000), "接着做", "好"], async (roam) => {
 		const session = await roam.session("审查");
 		await roam.t.host.root(async (ctx) => {
 			const message = { author: roam.by, text: "审查今天的提交", requestId: "first" };
@@ -314,6 +326,13 @@ it("额度用完后定的消息，恢复时先补一句说明，和原文一起�
 		await roam.answered(session, 1);
 		// 过了重置时间，会话进程也已经退出，和真等几个小时一样。
 		await sleep(2000);
+		const note = () =>
+			roam.t.host.root(
+				async (ctx) => (await ctx.get(Resume, { session })).note({ conversation: ROOT_MAIN }, ctx),
+				context,
+			);
+		// 上次写了说明，原文却没发出去。同一次中断不再写第二句。
+		await note();
 		const lines: string[] = ["person 审查今天的提交", "assistant "];
 		const check = async (text: string, answer: string, note = false) => {
 			await send(roam, chat(session), [text]);
@@ -329,18 +348,33 @@ it("额度用完后定的消息，恢复时先补一句说明，和原文一起�
 		await check("额度还没恢复就发", "接着做");
 		await check("已经在正常对话", "好");
 
-		// 只有服务端能写这句说明，重试也只写一次。
+		// 投递前一刻对话已经恢复，也不写。只有服务端能写。
+		await note();
 		await (await roam.t.client(roam.by, context)).root(async (ctx) => {
 			await assert.rejects(
-				ctx
-					.get(Resume, { session })
-					.then((resume) => resume.note({ conversation: ROOT_MAIN, requestId: "someone" }, ctx)),
+				ctx.get(Resume, { session }).then((resume) => resume.note({ conversation: ROOT_MAIN }, ctx)),
 			);
 		}, context);
-		await roam.t.host.root(async (ctx) => {
-			const resume = await ctx.get(Resume, { session });
-			for (let i = 0; i < 2; i++) await resume.note({ conversation: ROOT_MAIN, requestId: "again" }, ctx);
+		assert.equal((await roam.said(session)).length, lines.length);
+	}));
+
+it("中断时还有排队的消息，恢复后先补说明，再依次处理排队的和定时的", (test) =>
+	roam(test, [callAnswer("bash", { command: "sleep 3" }), limit(1), "回答排队的", "回答定时的"], async (roam) => {
+		const session = await roam.session("排队");
+		await (await roam.t.client(roam.by, context)).root(async (ctx) => {
+			const chat = withTicks(await ctx.get(AgentConversation, { session, conversation: ROOT_MAIN }), "send")!;
+			for (const text of ["跑测试", "排队的"])
+				await chat.submit({ parts: [text], whenBusy: "followUp", requestId: text }, ctx);
 		}, context);
-		assert.equal((await roam.said(session)).length, lines.length + 1);
-	});
-});
+		await roam.answered(session, 2);
+		await sleep(2000);
+		await send(roam, chat(session), ["定时的"]);
+		await roam.drained();
+		assert.deepEqual(
+			(await roam.answered(session, 4))
+				.filter(({ text }) => text)
+				.map(({ by, text }) => `${by} ${text}`)
+				.slice(-5),
+			[`plugin ${resumed}`, "person 排队的", "assistant 回答排队的", "person 定时的", "assistant 回答定时的"],
+		);
+	}));

@@ -4,7 +4,6 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Box, useNow } from "./box.ts";
 import { horizon, type Preset } from "./outbox.ts";
 import {
-	comparePresets,
 	currentPick,
 	dayTime,
 	dueAt,
@@ -69,8 +68,9 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 	const now = useNow();
 	const [adding, setAdding] = useState(false);
 	const toggle = useRef<HTMLButtonElement>(null);
-	const action = useAction(box);
-	const presets = [...box.data.presets].sort(comparePresets);
+	const adds = useAction(box);
+	const removes = useAction(box);
+	const { presets } = box.data;
 	const picked = currentPick(props.picked, presets, reset);
 	const at = dueAt(picked, custom, reset, now);
 	const bad = timeError(at, now);
@@ -101,7 +101,7 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 									className={styles.remove}
 									aria-label={`删除「${name}」`}
 									title="删除"
-									onClick={() => void action.overlap((ctx) => box.plain.removePreset(preset, ctx))}
+									onClick={() => void removes.overlap((ctx) => box.plain.removePreset(preset, ctx))}
 								>
 									<CloseSmallIcon />
 								</button>
@@ -120,7 +120,8 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 				>
 					{adding ? <CheckIcon /> : <AddIcon />}
 				</button>
-				{reset !== undefined && (
+				{/* 时间过了就收起来。已经选中的留着，让人看到为什么不能安排。 */}
+				{reset !== undefined && (reset > now || picked === "reset") && (
 					<span className={styles.option} data-on={picked === "reset" || undefined}>
 						<button type="button" aria-pressed={picked === "reset"} onClick={() => choose("reset")}>
 							额度重置后<small>{resetHint(reset, now)}</small>
@@ -136,8 +137,9 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 			{adding ? (
 				<AddPreset
 					close={finish}
+					pending={adds.pending}
 					add={async (preset) => {
-						const result = await action.run((ctx) => box.plain.addPreset(preset, ctx));
+						const result = await adds.run((ctx) => box.plain.addPreset(preset, ctx));
 						if (result.kind !== "done") return;
 						pick(preset);
 						finish();
@@ -150,7 +152,7 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 					</div>
 				)
 			)}
-			<ErrorLine text={action.error} />
+			<ErrorLine text={adds.error ?? removes.error} />
 			{note ?? (
 				<p className={styles.status} data-bad={bad ? "" : undefined} data-wakeup-at={bad ? undefined : at}>
 					{bad ?? sendAt(at, now)}
@@ -160,7 +162,12 @@ export function TimePicker({ box, custom, reset, pick, edit, note, ...props }: P
 	);
 }
 
-function AddPreset({ add, close }: { add: (preset: Preset) => void; close: () => void }) {
+type AddPresetProps = {
+	readonly pending: boolean;
+	readonly add: (preset: Preset) => void;
+	readonly close: () => void;
+};
+function AddPreset({ pending, add, close }: AddPresetProps) {
 	const [kind, setKind] = useState<Preset["kind"]>("after");
 	const [values, setValues] = useState({ after: "02:00", clock: "08:00" });
 	const input = useRef<HTMLInputElement>(null);
@@ -194,10 +201,16 @@ function AddPreset({ add, close }: { add: (preset: Preset) => void; close: () =>
 				value={values[kind]}
 				onChange={(event) => setValues({ ...values, [kind]: event.target.value })}
 				onKeyDown={(event) => {
-					if (event.key === "Enter" && preset) add(preset);
+					if (event.key === "Enter" && preset && !pending) add(preset);
 				}}
 			/>
-			<Button hierarchy="primary" disabled={!preset} data-wakeup-add="" onClick={() => preset && add(preset)}>
+			<Button
+				hierarchy="primary"
+				disabled={!preset}
+				pending={pending}
+				data-wakeup-add=""
+				onClick={() => preset && add(preset)}
+			>
 				添加{preset && <span className={styles.which}>&nbsp;{presetName(preset)}</span>}
 			</Button>
 		</div>

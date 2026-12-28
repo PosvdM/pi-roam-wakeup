@@ -4,7 +4,7 @@ import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environme
 import { Files } from "@earendil-works/pi-roam/v1/files";
 import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import type { MentionTypeName } from "@earendil-works/pi-roam/v1/mentions";
-import { AddIcon, useAction, useHeld, useThings } from "@earendil-works/pi-roam/v1/web";
+import { AddIcon, plugin, useAction, useHeld, usePageSlot, useThings } from "@earendil-works/pi-roam/v1/web";
 import { Composer, type ComposerHandle } from "@earendil-works/pi-roam/v1/web/transcript";
 import {
 	type ClipboardEvent,
@@ -22,6 +22,7 @@ import {
 } from "react";
 import { draftLength, type Segment, writeDraft } from "./draft.ts";
 import type { Message } from "./outbox.ts";
+import { wakeup } from "./plugin.ts";
 import styles from "./web.module.css";
 
 type Parts = Message["parts"];
@@ -30,6 +31,7 @@ type Actions = ComposerActions<Chip>;
 export type EditorHandle = {
 	/** 把内容放到最前面，已经写的留在后面。 */
 	readonly put: (value: readonly Segment[]) => void;
+	/** 不要这份草稿了，没传完的附件也不要。 */
 	readonly clear: () => void;
 	readonly submit: () => void;
 };
@@ -38,12 +40,19 @@ const DEVICE = { kind: ThisDevice } as const;
 const NOTHING = [] as const;
 const SLOTS = ["controls", "suggestions"] as const;
 
+type Uploads = { readonly left: number; readonly failed?: string };
+/** 每份草稿的附件传得怎么样。离开页面会中断上传，回来时靠它提醒。 */
+const Uploads = plugin(wakeup.name).pageSlot<Uploads>("uploads", { initial: { left: 0 } });
+
+/** 触屏上获得焦点会弹出键盘，所以不动。 */
+function focusEnd(actions: Actions) {
+	if (matchMedia("(pointer: fine)").matches) actions.focus({ at: "end" });
+}
 /** 在开头加入内容，和后面已经写的隔一个空行。 */
 export function putFirst(actions: Actions, value: readonly Segment[]) {
 	const written = actions.getValue().length > 0;
-	actions.insert(written ? [...value, "\n\n"] : value, { at: { start: 0, end: 0 } });
-	// 触屏上获得焦点会弹出键盘。
-	if (matchMedia("(pointer: fine)").matches) actions.focus({ at: "end" });
+	if (value.length) actions.insert(written ? [...value, "\n\n"] : value, { at: { start: 0, end: 0 } });
+	focusEnd(actions);
 }
 export function clearDraft(actions: Actions) {
 	actions.insert([], { at: { start: 0, end: draftLength(actions.getValue()) } });
@@ -51,26 +60,32 @@ export function clearDraft(actions: Actions) {
 }
 
 /** 会话外，Roam 自带的附件要等会话建好才上传。定时消息到点才建会话，所以先传到要用它的机器上。 */
-function useUploads(workspace: WorkspaceId, machine: MachineId | undefined, insert: (chip: Chip) => void) {
+function useUploads(
+	draft: string,
+	workspace: WorkspaceId,
+	machine: MachineId | undefined,
+	insert: (chip: Chip) => void,
+) {
 	const devices = useThings(workspace, DEVICE);
 	const device = devices.kind === "ready" ? (devices.rows[0]?.thing as MachineId | undefined) : undefined;
 	const at = machine ?? device;
 	const files = useHeld(Files, at === undefined ? undefined : { workspace, machine: at }, NOTHING);
 	const action = useAction(files.kind === "ready" ? files.held : undefined);
-	const [left, setLeft] = useState(0);
-	const [failed, setFailed] = useState<string>();
+	const [{ left, failed }, setUploads] = usePageSlot(Uploads, draft);
+	const fail = (failed: string) => setUploads(({ left }) => ({ left, failed }));
 	const life = useRef<AbortController>(undefined);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const open = new AbortController();
 		life.current = open;
+		// 打开时就有没传完的，是上次离开时中断的。
+		setUploads((now) => (now.left ? { left: 0, failed: "有附件没传完，请重新添加" } : now));
 		return () => open.abort();
-	}, []);
+	}, [setUploads]);
 	const upload = async (list: readonly File[]) => {
 		const signal = life.current?.signal;
-		if (files.kind !== "ready" || at === undefined || !signal) return setFailed("现在不能添加附件");
+		if (files.kind !== "ready" || at === undefined || !signal) return fail("现在不能添加附件");
 		const { plain } = files.held;
-		setFailed(undefined);
-		setLeft((count) => count + list.length);
+		setUploads(({ left }) => ({ left: left + list.length }));
 		for (const file of list) {
 			const result = await action.overlap(async (ctx) => {
 				const { url, path } = await plain.attach({ name: file.name }, withAbortSignal(signal, ctx));
@@ -80,8 +95,8 @@ function useUploads(workspace: WorkspaceId, machine: MachineId | undefined, inse
 			});
 			// 页面已经关了，或者不再编辑这条消息。
 			if (signal.aborted) return;
-			setLeft((count) => count - 1);
-			if (result.kind === "failed") setFailed(`「${file.name}」没有传上去：${result.error}`);
+			setUploads((now) => ({ ...now, left: now.left - 1 }));
+			if (result.kind === "failed") fail(`「${file.name}」没有传上去：${result.error}`);
 			else
 				insert({
 					kind: "mention",
@@ -92,10 +107,18 @@ function useUploads(workspace: WorkspaceId, machine: MachineId | undefined, inse
 				});
 		}
 	};
-	return { left, failed, disabled: files.kind !== "ready", upload, forget: () => setFailed(undefined) };
+	return {
+		left,
+		failed,
+		disabled: files.kind !== "ready",
+		upload,
+		/** 去掉上一条的提醒，后来加的照常传。 */
+		sent: () => setUploads(({ left }) => ({ left })),
+		drop: () => setUploads({ left: 0 }),
+	};
 }
 
-type AttachState = Omit<ReturnType<typeof useUploads>, "upload" | "forget"> & { readonly pick: () => void };
+type AttachState = Pick<ReturnType<typeof useUploads>, "left" | "failed" | "disabled"> & { readonly pick: () => void };
 /** 「添加附件」靠它找到所在的编辑器。不在「定时任务」页面里时没有值。 */
 const AttachContext = createContext<AttachState | undefined>(undefined);
 export const useAttach = () => useContext(AttachContext);
@@ -107,7 +130,7 @@ type EditorProps = {
 	/** 对话工作的机器和目录：附件传到这台机器，`@` 在这个目录里找文件。 */
 	readonly machine: MachineId | undefined;
 	readonly folder: Location | null | undefined;
-	/** 打开时放进去的内容，代替留下的草稿。 */
+	/** 打开时放进去的内容。改到一半的草稿还在，就接着用草稿。 */
 	readonly initial?: Parts;
 	readonly footer: ReactNode;
 	/** 抛出的错误会显示在输入框上方，内容也会放回去。 */
@@ -128,9 +151,8 @@ export function Editor(props: EditorProps) {
 	const field = useRef<Actions>(undefined);
 	const waiting = useRef<(readonly Segment[])[]>([]);
 	const [over, setOver] = useState(false);
-	const { upload, forget, left, failed, disabled } = useUploads(workspace, machine, (chip) =>
-		composer.current?.insert([chip as never]),
-	);
+	const uploads = useUploads(draft, workspace, machine, (chip) => composer.current?.insert([chip as never]));
+	const { left, failed, disabled } = uploads;
 	const attach = useMemo<AttachState>(
 		() => ({ left, failed, disabled, pick: () => input.current?.click() }),
 		[left, failed, disabled],
@@ -140,9 +162,10 @@ export function Editor(props: EditorProps) {
 		const bind = (actions: Actions) => {
 			field.current = actions;
 			const { initial } = latest.current;
-			if (initial) {
-				actions.insert(writeDraft(initial), { at: { start: 0, end: draftLength(actions.getValue()) } });
+			if (initial && !actions.getValue().length) {
+				actions.insert(writeDraft(initial), { at: { start: 0, end: 0 } });
 				actions.clearHistory();
+				focusEnd(actions);
 			}
 			for (const value of waiting.current.splice(0)) putFirst(actions, value);
 		};
@@ -157,24 +180,23 @@ export function Editor(props: EditorProps) {
 		),
 		[row, footer],
 	);
-	useImperativeHandle(
-		ref,
-		() => ({
-			put: (value) => {
-				if (field.current) putFirst(field.current, value);
-				else waiting.current.push(value);
-			},
-			clear: () => field.current && clearDraft(field.current),
-			submit: () => field.current?.submit(),
-		}),
-		[],
-	);
+	useImperativeHandle(ref, () => ({
+		put: (value) => {
+			if (field.current) putFirst(field.current, value);
+			else waiting.current.push(value);
+		},
+		clear: () => {
+			uploads.drop();
+			if (field.current) clearDraft(field.current);
+		},
+		submit: () => field.current?.submit(),
+	}));
 	const take = (event: ClipboardEvent | DragEvent, data: DataTransfer) => {
 		setOver(false);
 		if (!data.files.length) return;
 		event.preventDefault();
 		event.stopPropagation();
-		void upload([...data.files]);
+		void uploads.upload([...data.files]);
 	};
 	return (
 		<AttachContext.Provider value={attach}>
@@ -202,7 +224,7 @@ export function Editor(props: EditorProps) {
 					hidden
 					data-wakeup-file=""
 					onChange={(event) => {
-						void upload([...(event.target.files ?? [])]);
+						void uploads.upload([...(event.target.files ?? [])]);
 						event.target.value = "";
 					}}
 				/>
@@ -217,8 +239,7 @@ export function Editor(props: EditorProps) {
 					send={async (parts, _, ctx) => {
 						if (left > 0) throw new Error("附件还在上传，传完再试");
 						await latest.current.send([...parts], ctx);
-						// 没传上去的是上一条的附件，和接下来写的无关。
-						forget();
+						uploads.sent();
 					}}
 				/>
 			</div>

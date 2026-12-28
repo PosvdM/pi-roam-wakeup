@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { TranscriptColumn } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type Box, keyOf, problemOf, useBox, usePi, useReset } from "./box.ts";
+import { type Box, keyOf, PlaceName, problemOf, useBox, usePi, useReset } from "./box.ts";
 import { type Segment, writeDraft } from "./draft.ts";
 import { Editor, type EditorHandle } from "./editor.tsx";
 import type { Message } from "./outbox.ts";
@@ -30,32 +30,34 @@ type Carried = {
 	/** 那边还有没上传的附件，带不过来。 */
 	readonly files: boolean;
 };
-/** 在 Roam 的新会话页点时钟，带过来的内容。 */
+/** 在 Roam 的新会话页点时钟，带过来的内容。每个工作区各一份。 */
 export const Carried = page.pageSlot<Carried | null>("carried", { initial: null });
 
 type Choices = Choice & { readonly options: Options; readonly picked?: Picked; readonly custom?: Fields };
 /** 选好的模型、目录和时间，去别的页面再回来还在。每个工作区各一份。 */
 const Choices = page.pageSlot<Choices>("choices", { initial: { options: { awake: true, catchUp: true } } });
 
-const INFO = ["info"] as const;
+const NOTHING = [] as const;
 const READ = ["entries", "presets", "canKeepAwake"] as const;
 type Props = { readonly workspace: WorkspaceId; readonly manage: () => void };
 export function NewChat(props: Props) {
-	const box = useBox(READ);
-	const place = useWorkspace(props.workspace, INFO);
+	const place = useWorkspace(props.workspace, NOTHING);
 	const { make, present } = place.kind === "ready" ? place.held.can : {};
 	const makes = useWatch(present?.makes);
 	if (place.kind === "loading") return null;
 	if (place.kind === "failed") return <ErrorLine text={place.error} />;
 	if (!make || (makes && !mayMake(makes, SessionWorkspace)))
 		return <p className={styles.empty}>你在这里不能新建对话。</p>;
-	if (box.kind !== "ready") return <ErrorLine text={problemOf(box)} />;
-	const { name } = place.kind === "ready" ? place.held.data.info : { name: "" };
-	return <Compose {...props} box={box.held} name={name} />;
+	return <Allowed key={props.workspace} {...props} />;
+}
+/** 能新建对话的人才读发件箱。读了不用，Roam 会报警告。 */
+function Allowed(props: Props) {
+	const box = useBox(READ);
+	return box.kind === "ready" ? <Compose {...props} box={box.held} /> : <ErrorLine text={problemOf(box)} />;
 }
 
-type ComposeProps = Props & { readonly box: Box<typeof READ>; readonly name: string };
-function Compose({ box, workspace, manage, name }: ComposeProps) {
+type ComposeProps = Props & { readonly box: Box<typeof READ> };
+function Compose({ box, workspace, manage }: ComposeProps) {
 	const editor = useRef<EditorHandle>(null);
 	const [choices, setChoices] = usePageSlot(Choices, workspace);
 	const change = useCallback((part: Partial<Choices>) => setChoices((now) => ({ ...now, ...part })), [setChoices]);
@@ -65,7 +67,7 @@ function Compose({ box, workspace, manage, name }: ComposeProps) {
 	const { start, location, pickers, problem } = useStart(workspace, choices, change);
 	const [reset, resets] = useResets(workspace);
 	const [note, setNote] = useState<Message>();
-	const [carried, setCarried] = usePageSlot(Carried);
+	const [carried, setCarried] = usePageSlot(Carried, workspace);
 	const [files, setFiles] = useState(false);
 	const pi = usePi();
 	const action = useAction(box);
@@ -95,12 +97,18 @@ function Compose({ box, workspace, manage, name }: ComposeProps) {
 			<div className={styles.start} data-wakeup-new="">
 				<div className={styles.head}>
 					<Heading level={2}>安排一个新对话</Heading>
-					{pi && workspace !== pi && <p>在「{name}」里新建</p>}
+					{pi && workspace !== pi && (
+						<p>
+							在「
+							<PlaceName workspace={workspace} />
+							」里新建
+						</p>
+					)}
 					{files && <p data-bad="">附件没有带过来，请在这里重新添加。</p>}
 				</div>
 				<Editor
 					ref={editor}
-					draft={`${wakeup.name}/new`}
+					draft={`${wakeup.name}/new/${workspace}`}
 					workspace={workspace}
 					machine={machineOf(location)}
 					folder={folderOf(location)}

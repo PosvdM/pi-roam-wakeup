@@ -1,26 +1,41 @@
 import { Button } from "@earendil-works/elanor-react";
-import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
+import type { Context, JsonObject, SessionId } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { Location } from "@earendil-works/pi-roam/v1/harness";
-import { ErrorLine, useAction, useLinks, useMessageText, useWorkspace } from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, plugin, useAction, useLinks, useMessageText, usePageSlot } from "@earendil-works/pi-roam/v1/web";
 import { useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { LocationPicker, useConversationLocation, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { TranscriptColumn } from "@earendil-works/pi-roam/v1/web/transcript";
-import { Fragment, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { type Box, isStuck, keyOf, problemOf, stateOf, useBox, useNow, usePi } from "./box.ts";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type Box, isStuck, keyOf, PlaceName, problemOf, stateOf, useBox, useNow, usePi } from "./box.ts";
 import { Editor, type EditorHandle } from "./editor.tsx";
 import { type Chat, type Message, type Start, said } from "./outbox.ts";
 import { wakeup } from "./plugin.ts";
 import { type Choice, folderOf, machineOf, type Options, Switches, useStart } from "./start.tsx";
-import { dayTime, fieldsOf, minute, parseFields, sameFields, second, timeError } from "./time.ts";
+import { dayTime, type Fields, fieldsOf, minute, parseFields, sameFields, second, timeError } from "./time.ts";
 import styles from "./web.module.css";
 import { TimeFields } from "./when.tsx";
 
-const INFO = ["info"] as const;
 const MAIN = ["main"] as const;
 const SUBAGENTS = ["subagents"] as const;
-
 const READ = ["entries", "sent", "canKeepAwake"] as const;
+
+type Editing = Choice & {
+	/** 打开编辑时的样子。提及的 `subject` 类型是 `unknown`，它从服务端读来，一定是 JSON。 */
+	readonly item: Message & JsonObject;
+	readonly options: Options;
+	readonly fields: Fields;
+};
+/** 正在改的那条。去别的页面再回来，还停在编辑里。 */
+const Editing = plugin(wakeup.name).pageSlot<Editing | null>("editing", { initial: null });
+
+/** 内容和设置，不含投递状态。 */
+const contentOf = ({ to, parts, at, awake, catchUp }: Message) => JSON.stringify([to, parts, at, awake, catchUp]);
+/** 点过的按钮没了，焦点交给换上来的第一个。正在别处打字就不动。 */
+function focusFirst(acts: HTMLElement | null) {
+	if (document.activeElement === document.body) acts?.querySelector("button")?.focus();
+}
+
 type Props = { readonly start: () => void };
 export function Manage(props: Props) {
 	const box = useBox(READ);
@@ -30,26 +45,43 @@ function Lists({ box, start }: Props & { readonly box: Box<typeof READ> }) {
 	const { entries, sent, canKeepAwake } = box.data;
 	// 刚取消的留在原处，离开页面前都能撤销。版本号已经是取消以后的。
 	const [cancelled, setCancelled] = useState<readonly Message[]>([]);
-	const [editing, setEditing] = useState<string>();
+	const [editing, setEditing] = usePageSlot(Editing);
+	const change = useCallback(
+		(part: Partial<Editing>) => setEditing((now) => now && { ...now, ...part }),
+		[setEditing],
+	);
 	const [changed, setChanged] = useState<string>();
+	const [keyed, setKeyed] = useState<string>();
 	const [seen] = useState(() => new Set(sent.map(({ id }) => id)));
 	const gone = cancelled.filter(
 		(item) => !entries.some(({ id, revision }) => id === item.id && revision >= item.revision),
 	);
-	const rows = [...entries.filter(({ id }) => !gone.some((item) => item.id === id)), ...gone].sort(
-		(a, b) => a.at - b.at || a.id.localeCompare(b.id),
-	);
+	// 撤销后又在列表里，就不再记着。否则等它发出去，会变回「已取消」。
+	useEffect(() => {
+		if (gone.length < cancelled.length) setCancelled(gone);
+	}, [gone, cancelled]);
+	const rows = [
+		...entries
+			.filter(({ id }) => !gone.some((item) => item.id === id))
+			// 正在改的一直留在原来那一组，挪走的话输入框会重新打开。
+			.map((item) => (item.id === editing?.item.id ? editing.item : item)),
+		...gone,
+	].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 	const row = (item: Message) => {
-		const off = gone.includes(item);
-		if (editing === item.id && !off)
+		// 用键盘操作时，焦点要跟到换上来的按钮。鼠标点的不用，免得多出一圈焦点框。
+		const acted = () => setKeyed(document.activeElement?.matches(":focus-visible") ? item.id : undefined);
+		if (item === editing?.item)
 			return (
 				<EditRow
 					key={item.id}
 					box={box}
 					canKeepAwake={canKeepAwake}
-					item={item}
+					value={editing}
+					live={entries.find(({ id }) => id === item.id) ?? item}
+					change={change}
+					acted={acted}
 					close={(saved) => {
-						setEditing(undefined);
+						setEditing(null);
 						if (saved) setChanged(item.id);
 					}}
 				/>
@@ -59,9 +91,15 @@ function Lists({ box, start }: Props & { readonly box: Box<typeof READ> }) {
 				key={item.id}
 				box={box}
 				item={item}
-				gone={off}
+				gone={gone.includes(item)}
 				fresh={changed === item.id}
-				edit={() => setEditing(item.id)}
+				keyed={keyed === item.id}
+				acted={acted}
+				edit={() => {
+					const { status, at, awake, catchUp } = item;
+					const fields = fieldsOf(status === "pending" ? at : Date.now() + 30 * minute);
+					setEditing({ item: item as Editing["item"], options: { awake, catchUp }, fields });
+				}}
 				cancel={(on) =>
 					setCancelled((list) => {
 						const others = list.filter(({ id }) => id !== item.id);
@@ -114,28 +152,39 @@ type RowProps = {
 	readonly item: Message;
 	readonly gone: boolean;
 	readonly fresh: boolean;
+	/** 刚用键盘操作过这一条。 */
+	readonly keyed: boolean;
+	readonly acted: () => void;
 	readonly edit: () => void;
 	readonly cancel: (on: boolean) => void;
 	readonly restored: () => void;
 };
-function Row({ box, item, gone, fresh, edit, cancel, restored }: RowProps) {
+function Row({ box, item, gone, fresh, keyed, acted, edit, cancel, restored }: RowProps) {
 	const now = useNow();
 	const action = useAction(box);
 	const text = useMessageText();
 	const { status, to, at, problem, words } = item;
 	const stuck = isStuck(item);
 	const state = gone ? undefined : stateOf(item, now);
-	const act = (label: string, onClick: () => void) => (
-		<button type="button" disabled={action.pending} onClick={onClick}>
+	// 等结果时不设 `disabled`，否则按钮会丢掉焦点。
+	const act = (label: string, onClick: () => void, className?: string) => (
+		<button
+			type="button"
+			className={className}
+			aria-disabled={action.pending}
+			onClick={() => action.pending || onClick()}
+		>
 			{label}
 		</button>
 	);
 	const remove = async () => {
+		acted();
 		cancel(true);
 		const result = await action.run((ctx) => box.plain.cancel(keyOf(item), ctx));
 		if (result.kind !== "done") cancel(false);
 	};
 	const undo = async () => {
+		acted();
 		const result = await action.run((ctx) => box.plain.restore(keyOf(item), ctx));
 		if (result.kind === "done") restored();
 	};
@@ -144,9 +193,7 @@ function Row({ box, item, gone, fresh, edit, cancel, restored }: RowProps) {
 			return (
 				<>
 					<span>已{stuck ? "删除" : status === "sending" ? "停止" : "取消"}</span>
-					<button type="button" className={styles.act} disabled={action.pending} onClick={undo}>
-						撤销
-					</button>
+					{act("撤销", undo, styles.act)}
 				</>
 			);
 		// 正在投递的不能取消。失败后等着重试的可以停下。
@@ -178,7 +225,9 @@ function Row({ box, item, gone, fresh, edit, cancel, restored }: RowProps) {
 		>
 			<Time at={at} now={now} precise={!stuck} />
 			<p className={styles.what}>{said(item.parts)}</p>
-			<div className={styles.acts}>{acts()}</div>
+			<div key={gone ? "gone" : "here"} ref={keyed ? focusFirst : undefined} className={styles.acts}>
+				{acts()}
+			</div>
 			<p className={styles.meta}>
 				{facts.map((fact, index) => (
 					// biome-ignore lint/suspicious/noArrayIndexKey: 只是一串文字，没有自己的状态。
@@ -222,10 +271,6 @@ function SentRow({ at, text, session, fresh }: SentRowProps) {
 	);
 }
 
-function PlaceName({ workspace }: { readonly workspace: Start["workspace"] }) {
-	const place = useWorkspace(workspace, INFO);
-	return place.kind === "ready" ? place.held.data.info.name : null;
-}
 function ChatName({ chat: { session, conversation } }: { readonly chat: Chat }) {
 	const links = useLinks();
 	const agent = useSessionAgent(session, MAIN);
@@ -275,17 +320,19 @@ function NewChatFacts({ start: { workspace, model, location } }: { readonly star
 type EditRowProps = {
 	readonly box: Box;
 	readonly canKeepAwake: boolean;
-	readonly item: Message;
+	readonly value: Editing;
+	/** 这一条现在的样子。 */
+	readonly live: Message;
+	readonly change: (part: Partial<Editing>) => void;
+	readonly acted: () => void;
 	readonly close: (saved: boolean) => void;
 };
-function EditRow({ item, ...props }: EditRowProps) {
-	const { to } = item;
-	return to.kind === "new" ? <EditNew {...props} item={item} to={to} /> : <EditChat {...props} item={item} to={to} />;
+function EditRow(props: EditRowProps) {
+	const { to } = props.value.item;
+	return to.kind === "new" ? <EditNew {...props} to={to} /> : <EditChat {...props} to={to} />;
 }
 function EditNew({ to, ...props }: EditRowProps & { readonly to: Start }) {
-	const [choice, setChoice] = useState<Choice>({});
-	const change = useCallback((part: Choice) => setChoice((now) => ({ ...now, ...part })), []);
-	const { start, location, pickers } = useStart(to.workspace, choice, change, to);
+	const { start, location, pickers } = useStart(to.workspace, props.value, props.change, to);
 	return (
 		<EditForm
 			{...props}
@@ -308,12 +355,11 @@ type EditFormProps = EditRowProps & {
 	readonly folder: Location | null | undefined;
 	readonly pickers?: ReactNode;
 };
-function EditForm({ box, canKeepAwake, item, close, to, machine, folder, pickers }: EditFormProps) {
+function EditForm({ box, canKeepAwake, value, live, change, acted, close, ...props }: EditFormProps) {
+	const { to, machine, folder, pickers } = props;
+	const { item, options, fields } = value;
 	const editor = useRef<EditorHandle>(null);
-	const { status, at, awake, catchUp } = item;
-	const kept = status === "pending" ? at : undefined;
-	const [options, setOptions] = useState<Options>({ awake, catchUp });
-	const [fields, setFields] = useState(() => fieldsOf(kept ?? Date.now() + 30 * minute));
+	const kept = item.status === "pending" ? item.at : undefined;
 	const [empty, setEmpty] = useState(false);
 	// 没改时间就保留原来的秒。
 	const due = kept !== undefined && sameFields(fields, fieldsOf(kept)) ? kept : parseFields(fields);
@@ -321,25 +367,29 @@ function EditForm({ box, canKeepAwake, item, close, to, machine, folder, pickers
 		() => (
 			<>
 				{pickers}
-				<Switches value={options} change={setOptions} canKeepAwake={canKeepAwake} />
+				<Switches value={options} change={(options) => change({ options })} canKeepAwake={canKeepAwake} />
 			</>
 		),
-		[pickers, options, canKeepAwake],
+		[pickers, options, canKeepAwake, change],
 	);
 	const save = async (parts: Message["parts"], ctx: Context) => {
+		acted();
 		const issue = timeError(due, Date.now());
 		if (issue) throw new Error(issue);
 		const plan = { to, parts, at: due, ...options, awake: options.awake && canKeepAwake };
-		await box.plain.edit({ ...keyOf(item), ...plan }, ctx);
+		// 只是投递状态变了，照常保存。内容在别处改过，就交打开时的版本号，由服务端拒绝。
+		const base = contentOf(live) === contentOf(item) ? live : item;
+		await box.plain.edit({ ...keyOf(base), ...plan }, ctx);
 		close(true);
 	};
 	return (
 		<li className={styles.row} data-wakeup-row="editing">
-			<EditTime at={at} precise={!isStuck(item)} />
+			<EditTime at={item.at} precise={!isStuck(item)} />
 			<div className={styles.edit}>
 				<Editor
 					ref={editor}
-					draft={`${wakeup.name}/edit/${item.id}`}
+					// 带上版本号。上次没改完的草稿，只在内容没变时接着用。
+					draft={`${wakeup.name}/edit/${item.id}/${item.revision}`}
 					workspace={to.kind === "new" ? to.workspace : to.session}
 					machine={machine}
 					folder={folder}
@@ -349,21 +399,28 @@ function EditForm({ box, canKeepAwake, item, close, to, machine, folder, pickers
 					send={save}
 				/>
 				<div className={styles.line}>
-					<EditFields value={fields} change={setFields} at={due}>
-						<span className={styles.buttons}>
-							<Button hierarchy="primary" disabled={empty} onClick={() => editor.current?.submit()}>
-								保存
-							</Button>
-							<Button
-								hierarchy="tertiary"
-								onClick={() => {
-									editor.current?.clear();
-									close(false);
-								}}
-							>
-								不改了
-							</Button>
-						</span>
+					<EditFields value={fields} change={(fields) => change({ fields })} at={due}>
+						{(bad) => (
+							<span className={styles.buttons}>
+								<Button
+									hierarchy="primary"
+									disabled={empty || bad !== undefined}
+									onClick={() => editor.current?.submit()}
+								>
+									保存
+								</Button>
+								<Button
+									hierarchy="tertiary"
+									onClick={() => {
+										acted();
+										editor.current?.clear();
+										close(false);
+									}}
+								>
+									不改了
+								</Button>
+							</span>
+						)}
 					</EditFields>
 				</div>
 			</div>
@@ -375,10 +432,11 @@ function EditTime({ at, precise }: { readonly at: number; readonly precise: bool
 	return <Time at={at} now={useNow()} precise={precise} />;
 }
 type EditFieldsProps = {
-	readonly value: ReturnType<typeof fieldsOf>;
-	readonly change: (value: ReturnType<typeof fieldsOf>) => void;
+	readonly value: Fields;
+	readonly change: (value: Fields) => void;
 	readonly at: number;
-	readonly children: ReactNode;
+	/** 时间不能用时，`bad` 是原因。 */
+	readonly children: (bad: string | undefined) => ReactNode;
 };
 function EditFields({ value, change, at, children }: EditFieldsProps) {
 	const now = useNow();
@@ -386,7 +444,7 @@ function EditFields({ value, change, at, children }: EditFieldsProps) {
 	return (
 		<>
 			<TimeFields value={value} change={change} now={now} />
-			{children}
+			{children(bad)}
 			{bad && <span className={styles.bad}>{bad}</span>}
 		</>
 	);

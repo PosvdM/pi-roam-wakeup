@@ -1,9 +1,10 @@
 {
 	"name": "pi-roam-wakeup",
 	"version": "0.4.0",
-	"description": "Pi Roam 插件：定时发送消息、安排新对话，主代理可设置提醒唤醒会话",
+	"description": "定时发送消息或安排新对话。主代理可设置提醒，到时间唤醒会话。",
 	"keywords": [
 		"pi-roam",
+		"pi-roam-plugin",
 		"pi",
 		"wakeup",
 		"reminder",

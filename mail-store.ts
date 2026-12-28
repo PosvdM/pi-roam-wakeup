@@ -223,13 +223,15 @@ export function visible({
 /** 页面给的内容在表里的列。 */
 function stored({ to, parts, at, awake, catchUp }: Content) {
 	const { kind: _, ...target } = to;
+	const place: Pick<Mail, "session" | "conversation" | "start"> =
+		"session" in target ? target : { session: "" as SessionId, conversation: ROOT_MAIN, start: target };
 	return {
+		...place,
 		at,
 		awake,
 		catchUp,
 		text: said(parts),
 		...(parts.some((part) => typeof part !== "string") ? { parts } : {}),
-		...("session" in target ? target : { session: "" as SessionId, conversation: ROOT_MAIN, start: target }),
 	};
 }
 function check({ parts, at }: Content, now: number) {
@@ -321,8 +323,12 @@ export function serveMailStore(host: FacetHost<PiRoamPrincipal>) {
 					if (!editable(row)) throw invalid("args", "已开始投递，无法修改");
 					check(draft, Date.now());
 					const next = stored(draft);
-					// 只能改内容和新对话的设置，不能改发到别的对话。
-					if (next.session !== row.session || next.conversation !== row.conversation)
+					// 只能改内容、模型和目录，不能改发到别处。
+					if (
+						next.session !== row.session ||
+						next.conversation !== row.conversation ||
+						next.start?.workspace !== row.start?.workspace
+					)
 						throw invalid("args", "不能改发到别的对话");
 					const updated: Mail = {
 						...next,

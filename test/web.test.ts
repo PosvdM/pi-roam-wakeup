@@ -6,10 +6,12 @@ import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	BROWSER_SKIP,
+	callAnswer,
 	DESKTOP,
 	openPage,
 	owner,
 	PHONE,
+	person,
 	testModelProvider,
 	type Viewport,
 	within,
@@ -26,10 +28,11 @@ async function roam(
 	viewport: Viewport,
 	script: readonly string[],
 	work: (page: Awaited<ReturnType<typeof tools>>) => Promise<void>,
+	as: Parameters<typeof openPage>[0]["as"] = owner,
 ) {
 	const plugins = [await fixture(test)];
 	const shipped = [await failingModel(test)];
-	const page = await openPage({ plugins, shipped, leaveOut: ["ssh"], viewport, as: owner }, context);
+	const page = await openPage({ plugins, shipped, leaveOut: ["ssh"], viewport, as }, context);
 	try {
 		await work(await tools(page, script));
 		assert.deepEqual(await page.browser.leave(), []);
@@ -46,32 +49,45 @@ async function tools(page: Awaited<ReturnType<typeof openPage>>, script: readonl
 	const client = await server.client(page.as, context);
 	const visible = (selector: string) =>
 		browser.wait(`document.querySelector(${JSON.stringify(selector)})?.getClientRects().length`);
+	const box = <T>(work: (box: Box, ctx: BoxContext) => Promise<T>) =>
+		client.root(async (ctx) => work(await ctx.get(Outbox, {}), ctx), context);
 	return {
 		page,
 		browser,
 		server,
 		pi,
 		provider,
+		/** 同一个人在另一台设备上操作。 */
+		box,
 		/** 等到待发送的正好有 `count` 条。 */
 		entries: (count: number) =>
-			client.root(async (ctx) => {
-				const waiting = within(`待发送有 ${count} 条`, ctx);
-				return until((await ctx.get(Outbox, {})).entries, (list) => list.length === count, waiting);
-			}, context),
-		presets: () => client.root(async (ctx) => until((await ctx.get(Outbox, {})).presets, () => true, ctx), context),
+			box((box, ctx) => until(box.entries, (list) => list.length === count, within(`待发送有 ${count} 条`, ctx))),
+		presets: () => box((box, ctx) => until(box.presets, () => true, ctx)),
 		visible,
 		gone: (selector: string) => browser.wait(`!document.querySelector(${JSON.stringify(selector)})`),
-		written: (text: string) =>
+		/** 第一个找到的 `selector` 里有这些文字。 */
+		says: (selector: string, text: string) =>
 			browser.wait(
-				`document.querySelector(${JSON.stringify(field)})?.textContent.includes(${JSON.stringify(text)})`,
+				`document.querySelector(${JSON.stringify(selector)})?.textContent.includes(${JSON.stringify(text)})`,
 			),
+		/** 用键盘按 `times` 次 Tab，等停下的按钮可用，返回它的文字。 */
+		tab: async (times: number) => {
+			const key = { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 };
+			for (let i = 0; i < times; i++) {
+				await browser.call("Input.dispatchKeyEvent", { ...key, type: "rawKeyDown" });
+				await browser.call("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+			}
+			await browser.wait('document.activeElement.ariaDisabled !== "true"');
+			return browser.evaluate<string>("document.activeElement.textContent.trim()");
+		},
 		/** 点一个看得见的按钮或链接，按文字或名称找。 */
 		press: async (label: string, scope = "body") => {
 			await browser.wait(`(() => {
 				document.querySelector("[data-press]")?.removeAttribute("data-press");
 				const named = (e) => [e.textContent.trim(), e.getAttribute("aria-label")].includes(${JSON.stringify(label)});
 				const all = [...document.querySelectorAll(${JSON.stringify(`${scope} :is(button, a)`)})];
-				const found = all.find((e) => e.getClientRects().length && !e.disabled && named(e));
+				const usable = (e) => e.getClientRects().length && !e.disabled && e.ariaDisabled !== "true";
+				const found = all.find((e) => usable(e) && named(e));
 				found?.setAttribute("data-press", "");
 				return found;
 			})()`);
@@ -95,13 +111,20 @@ async function tools(page: Awaited<ReturnType<typeof openPage>>, script: readonl
 	};
 }
 
-it("从新会话页带着内容来安排新对话，加附件和常用时间，再到管理页编辑、撤销和发送", { skip: BROWSER_SKIP }, (test) =>
-	roam(test, DESKTOP, ["看完了"], async ({ page, browser, pi, entries, presets, ...on }) => {
+type BoxContext = Parameters<
+	Parameters<Awaited<ReturnType<Awaited<ReturnType<typeof openPage>>["server"]["client"]>>["root"]>[0]
+>[0];
+type Box = Awaited<ReturnType<typeof boxOf>>;
+const boxOf = (ctx: BoxContext) => ctx.get(Outbox, {});
+
+it("从新会话页带着内容来安排新对话，加附件和常用时间，再到管理页编辑、撤销和发送", { skip: BROWSER_SKIP }, (test) => {
+	const script = ["看完了", callAnswer("bash", { command: "sleep 20" })];
+	return roam(test, DESKTOP, script, async ({ page, browser, pi, box, entries, presets, ...on }) => {
 		await page.open("/?app=pi.coding.app");
 		await browser.type(field, "检查文档 ");
 		await browser.click("[data-wakeup-clock]");
 		await on.visible("[data-wakeup-new]");
-		await on.written("检查文档");
+		await on.says(field, "检查文档");
 		await on.visible("[data-wakeup-attach]:not(:disabled)");
 
 		// 选文件、粘贴和拖放走同一条上传。
@@ -114,12 +137,28 @@ it("从新会话页带着内容来安排新对话，加附件和常用时间，�
 				const how = { bubbles: true, cancelable: true };
 				${then}
 			})()`);
-		await files("一.txt", 'input.files = files.files; input.dispatchEvent(new Event("change", how));');
-		await on.written("一.txt");
+		const choose = 'input.files = files.files; input.dispatchEvent(new Event("change", how));';
+		await files("一.txt", choose);
+		await on.says(field, "一.txt");
 		await files("二.txt", 'field.dispatchEvent(new ClipboardEvent("paste", { ...how, clipboardData: files }));');
-		await on.written("二.txt");
+		await on.says(field, "二.txt");
 		await files("三.txt", 'field.dispatchEvent(new DragEvent("drop", { ...how, dataTransfer: files }));');
-		await on.written("三.txt");
+		await on.says(field, "三.txt");
+		// 传到一半离开，回来提醒重新添加。
+		await browser.evaluate("window.fetch = () => new Promise(() => {})");
+		await files("四.txt", choose);
+		await on.says("[data-wakeup-new] output", "正在上传 1 个附件");
+		await on.press("管理");
+		await on.visible("[data-wakeup-manage]");
+		await on.press("新对话");
+		await on.says("[data-wakeup-new] output", "有附件没传完，请重新添加");
+		// 那边什么都没写就点时钟，这边的草稿不变。
+		const draft = () => browser.evaluate<string>(`document.querySelector(${JSON.stringify(field)}).innerText`);
+		const written = await draft();
+		await page.open("/?app=pi.coding.app");
+		await browser.click("[data-wakeup-clock]");
+		await on.says(`[data-wakeup-new] ${field}`, "三.txt");
+		assert.equal(await draft(), written);
 
 		// 展开哪个选项，输入框都不移动。
 		const top = async () => (await browser.box("[data-composer-field]")).y;
@@ -155,7 +194,7 @@ it("从新会话页带着内容来安排新对话，加附件和常用时间，�
 		assert.ok(Math.abs(item!.at - Date.now() - 7_200_000) < 60_000);
 		assert.equal((await browser.text(field)).trim(), "");
 		await on.press("撤回");
-		await on.written("三.txt");
+		await on.says(field, "三.txt");
 		await entries(0);
 		await browser.click("[data-composer-send]");
 		const [planned] = await entries(1);
@@ -163,26 +202,83 @@ it("从新会话页带着内容来安排新对话，加附件和常用时间，�
 
 		await on.visible(row("pending"));
 		await on.press("编辑");
-		await on.visible(row("editing"));
-		await on.written("三.txt");
+		await on.says(row("editing"), "三.txt");
+		await browser.type(`${row("editing")} ${field}`, "，改到一半");
+		await on.press("新对话");
+		await on.visible("[data-wakeup-new]");
+		await on.press("管理1");
+		await on.says(row("editing"), "，改到一半");
+		// 另一台设备先改了同一条，这边不能盖掉。
+		const { id, revision, to, at, awake, catchUp } = planned!;
+		const elsewhere = { id, revision, to, at, awake, catchUp, parts: ["手机上改的"] };
+		await box((box, ctx) => box.edit(elsewhere, ctx));
+		await on.press("保存");
+		await on.says(row("editing"), "这条消息已经变了");
+		await on.press("不改了");
+		await on.says(row("pending"), "手机上改的");
+		await on.press("编辑");
+		await on.says(row("editing"), "手机上改的");
 		await browser.type(`${row("editing")} ${field}`, "，改过");
 		await on.press("保存");
-		await on.visible(row("pending"));
-		const [edited] = await entries(1);
-		assert.match(said(edited!.parts), /，改过/);
-		await on.press("取消");
+		await on.says(row("pending"), "手机上改的，改过");
+		assert.equal((await entries(1))[0]!.at, at, "没改时间就保留原来的秒");
+
+		// 用键盘取消和撤销，焦点跟到换上来的按钮。
+		await browser.evaluate(`document.querySelector("${row("pending")} button").focus()`);
+		assert.equal(await on.tab(2), "取消");
+		await browser.enter();
 		await on.visible(row("cancelled"));
 		await entries(0);
-		await on.press("撤销");
+		assert.equal(await on.tab(0), "撤销");
+		await browser.enter();
 		await on.visible(row("pending"));
-		assert.equal((await entries(1))[0]!.at, planned!.at, "没改时间就保留原来的秒");
+		await entries(1);
+		assert.equal(await on.tab(0), "编辑");
 		await on.shot("manage");
 		await on.press("立即发送");
 		await on.visible(row("sent"));
+		await on.gone(row("cancelled"));
 		await on.press("打开对话");
-		await browser.wait("document.body.textContent.includes('看完了')");
+		await on.says("body", "看完了");
 		await on.shot("opened");
-	}),
+
+		// Agent 工作时，在菜单里按 Esc 只关菜单，不会停掉它。按回车也不会把消息马上发出去。
+		await browser.type(field, "跑一遍测试");
+		await browser.enter();
+		await on.visible("[data-composer-stop]");
+		await browser.click("[data-wakeup-clock]");
+		await on.visible("[data-wakeup-menu]:focus");
+		await browser.escape();
+		await on.gone("[data-wakeup-menu]");
+		await browser.type(field, "跑完告诉我");
+		await browser.click("[data-wakeup-clock]");
+		await on.visible("[data-wakeup-menu]:focus button:not(:disabled)");
+		await browser.enter();
+		assert.match(await on.tab(1), /^1 小时后/);
+		await browser.enter();
+		await on.says("[data-wakeup-waiting]", "跑完告诉我");
+		await entries(1);
+		await on.visible("[data-composer-stop]");
+	});
+});
+
+it("没有新建权限的人能打开页面，看到原因", { skip: BROWSER_SKIP }, (test) =>
+	roam(
+		test,
+		DESKTOP,
+		[],
+		async ({ page, ...on }) => {
+			await page.open("/?app=pi.coding.app");
+			await on.press("定时任务");
+			await on.says("body", "你在这里不能新建对话");
+			await on.press("管理");
+			await on.says("[data-wakeup-manage]", "没有待发送的消息");
+		},
+		async (server, ctx) => {
+			const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), ctx);
+			return person(server, { name: "访客", in: [pi], role: "viewer" }, ctx);
+		},
+	),
 );
 
 it("手机上在已有对话里选时间就定好，撤回后内容回到输入框，额度重置后能接着发", { skip: BROWSER_SKIP }, (test) => {
